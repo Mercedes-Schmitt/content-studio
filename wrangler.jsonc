@@ -1,0 +1,25 @@
+{
+  // The Content Studio: the built page is served by Cloudflare as static files, and only /api/* runs the Worker.
+  // The Supabase address and public key are passed in by scripts/deploy.mjs from .env (so they are not in git).
+  // Optional secret: GITHUB_TOKEN (read-only, for the private site repo) lets the SEO page pick up the daily report:
+  //   npx wrangler secret put GITHUB_TOKEN
+  // Required for API writes (see docs/api/README.md): a long random secret that signs previews:
+  //   npx wrangler secret put STUDIO_API_PREVIEW_SECRET
+  "name": "content-studio",
+  "main": "server/worker.mjs",
+  "compatibility_date": "2026-09-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "routes": [
+    { "pattern": "content.actuallyonmymind.com", "custom_domain": true }
+  ],
+  "vars": {
+    "STUDIO_NAME": "Mercedes",
+    "SEO_REPO": "Mercedes-Schmitt/PersonalPage",
+    "SEO_BRANCHES": "seo-reports,claude/seo-reports",
+    "STUDIO_TIMEZONE": "Asia/Singapore"
+  }
+}

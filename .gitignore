@@ -1,0 +1,9 @@
+node_modules
+dist
+.DS_Store
+data
+.env
+.env.*
+.wrangler
+.dev.vars
+!.env.example

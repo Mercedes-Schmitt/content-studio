@@ -1,0 +1,468 @@
+// Integration tests: the real router, API and website save code against a throwaway Postgres loaded with the real
+// SQL files (server/testing/fakeSupabase.mjs). Never uses a real database or real content.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { handle } from '../router.mjs'
+import { createFakeSupabase } from '../testing/fakeSupabase.mjs'
+import { validate } from '../testing/schemaCheck.mjs'
+
+const spec = JSON.parse(readFileSync(new URL('../../docs/api/openapi.json', import.meta.url), 'utf8'))
+
+async function setup({ before } = {}) {
+  const fake = await createFakeSupabase({ before })
+  const adminId = await fake.addAdmin('me@example.com')
+  const write = (await fake.issueToken('me@example.com', 'write')).token
+  const read = (await fake.issueToken('me@example.com', 'read')).token
+  let clock = Date.parse('2026-12-20T10:00:00Z')
+  const api = { fetchImpl: fake.fetchImpl, now: () => clock }
+  const tick = (ms) => { clock += ms }
+
+  // The external API, as ChatGPT would call it.
+  async function call(path, { method = 'GET', body, token = write, headers = {} } = {}) {
+    const request = new Request(`https://studio.test${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }), ...headers },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    })
+    const response = await handle(request, fake.env, { api })
+    return { status: response.status, body: await response.json() }
+  }
+  // Preview, then commit the same request (as the client must, after the person approves).
+  async function approve(path, method, body, { idem = crypto.randomUUID(), token = write, extra = {} } = {}) {
+    const preview = await call(path, { method, body: { ...body, mode: 'preview' }, token })
+    if (preview.status !== 200 || !preview.body.preview_token) return { preview }
+    const commit = await call(path, { method, token, body: { ...body, mode: 'commit', preview_token: preview.body.preview_token, user_approved: true, ...extra }, headers: idem ? { 'Idempotency-Key': idem } : {} })
+    return { preview, commit }
+  }
+  // The website, signed in as the admin.
+  async function site(path, { method = 'GET', body } = {}) {
+    const request = new Request(`https://studio.test${path}`, { method, headers: { 'Content-Type': 'application/json' }, ...(body && { body: JSON.stringify(body) }) })
+    const response = await handle(request, fake.env, { auth: async () => ({ ok: true, token: `user:${adminId}`, email: 'me@example.com' }), fetchImpl: fake.fetchImpl })
+    return { status: response.status, body: await response.json() }
+  }
+  const cardCount = async () => Number((await fake.sql('select count(*)::int as n from studio_cards')).rows[0].n)
+  return { fake, adminId, tokens: { write, read }, call, approve, site, tick, cardCount }
+}
+
+const conforms = (path, method, status, body) => {
+  const errors = validate(spec, path, method, status, body)
+  assert.deepEqual(errors, [], `response doesn't match the OpenAPI schema for ${method.toUpperCase()} ${path} ${status}`)
+}
+
+test('existing ideas get references in creation order, with nothing lost', async () => {
+  const before = `insert into public.studio_cards (id, data) values
+    ('old-2', '{"id":"old-2","kind":"content","title":"Second","created":"2026-11-02T00:00:00Z","caption":"Keep me"}'),
+    ('old-1', '{"id":"old-1","kind":"content","title":"First","created":"2026-11-01T00:00:00Z"}'),
+    ('seo-1', '{"id":"seo-1","kind":"seo","title":"An SEO to-do"}')`
+  const { fake, call } = await setup({ before })
+  const rows = (await fake.sql('select id, ref, data from studio_cards order by id')).rows
+  assert.deepEqual(rows.map((row) => [row.id, row.ref]), [['old-1', 'IDEA-001'], ['old-2', 'IDEA-002'], ['seo-1', null]])
+  assert.equal(rows.find((row) => row.id === 'old-2').data.caption, 'Keep me')
+  const list = await call('/api/v1/content-ideas')
+  assert.equal(list.status, 200)
+  assert.deepEqual(list.body.items.map((item) => item.ref).sort(), ['IDEA-001', 'IDEA-002']) // SEO to-dos aren't part of the API
+})
+
+test('credentials: missing, wrong, revoked, expired, read-only, and an account that lost access', async () => {
+  const { fake, call, tokens, approve } = await setup()
+  assert.equal((await call('/api/v1/content-ideas', { token: null })).status, 401)
+  assert.equal((await call('/api/v1/content-ideas', { token: 'csk_' + 'x'.repeat(43) })).status, 401)
+  assert.equal((await call('/api/v1/content-ideas', { token: 'not-a-token' })).status, 401)
+  const readOnly = await call('/api/v1/content-ideas', { token: tokens.read })
+  assert.equal(readOnly.status, 200)
+  const denied = await call('/api/v1/content-ideas', { method: 'POST', token: tokens.read, body: { title: 'x' } })
+  assert.equal(denied.status, 403)
+  conforms('/api/v1/content-ideas', 'post', 403, denied.body)
+
+  const { rows: [cred] } = await fake.sql("select id from studio_api_credentials where scope = 'write'")
+  await fake.sql('select public.studio_api_revoke_credential($1)', [cred.id])
+  assert.equal((await call('/api/v1/content-ideas')).status, 401)
+
+  const short = (await fake.issueToken('me@example.com', 'write', 1)).token
+  await fake.sql("update studio_api_credentials set expires_at = now() - interval '1 second' where token_hint = right($1, 4)", [short])
+  assert.equal((await call('/api/v1/content-ideas', { token: short })).status, 401)
+
+  // Rotation: the new token works, the old one stops.
+  const fresh = (await fake.issueToken('me@example.com', 'write')).token
+  const { rows: [freshCred] } = await fake.sql('select id from studio_api_credentials where token_hint = right($1, 4)', [fresh])
+  const rotated = (await fake.sql('select * from public.studio_api_rotate_credential($1, 30, 0)', [freshCred.id])).rows[0]
+  assert.equal((await call('/api/v1/content-ideas', { token: fresh })).status, 401)
+  assert.equal((await call('/api/v1/content-ideas', { token: rotated.token })).status, 200)
+
+  // Someone who's no longer a studio admin: their token stops working.
+  await fake.sql('delete from studio_admins')
+  assert.equal((await call('/api/v1/content-ideas', { token: rotated.token })).status, 401)
+  assert.equal((await approve('/api/v1/content-ideas', 'POST', { title: 'x' }, { token: rotated.token })).preview.status, 401)
+})
+
+test('only token hashes are stored, and token management is not reachable through the API', async () => {
+  const { fake, tokens } = await setup()
+  const { rows } = await fake.sql('select token_hash, token_hint from studio_api_credentials')
+  assert.ok(rows.every((row) => !row.token_hash.includes(tokens.write) && row.token_hash.length === 64))
+  const response = await fake.fetchImpl(`${fake.env.SUPABASE_URL}/rest/v1/rpc/studio_api_create_credential`, {
+    method: 'POST', headers: { apikey: fake.env.SUPABASE_ANON_KEY, Authorization: `Bearer ${fake.env.SUPABASE_ANON_KEY}` },
+    body: JSON.stringify({ p_email: 'me@example.com', p_name: 'x', p_scope: 'write', p_days: 1 }),
+  })
+  assert.equal(response.status, 403)
+  // The public key alone can't read cards directly, either.
+  const direct = await fake.fetchImpl(`${fake.env.SUPABASE_URL}/rest/v1/rpc/studio_read_cards`, { method: 'POST', headers: { apikey: fake.env.SUPABASE_ANON_KEY, Authorization: `Bearer ${fake.env.SUPABASE_ANON_KEY}` }, body: '{}' })
+  assert.equal(direct.status, 403)
+})
+
+test('a signed-in account that is not a studio admin gets nothing from the database (row level security)', async () => {
+  const { fake, approve } = await setup()
+  await approve('/api/v1/content-ideas', 'POST', { title: 'Private idea' })
+  const stranger = await fake.addUser('stranger@example.com')
+  const asStranger = (fn, args) => fake.fetchImpl(`${fake.env.SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: fake.env.SUPABASE_ANON_KEY, Authorization: `Bearer user:${stranger}` }, body: JSON.stringify(args) })
+  assert.deepEqual(await (await asStranger('studio_read_cards', {})).json(), [])
+  assert.notEqual((await asStranger('studio_save_cards', { p_save: [{ card: { id: 'x', kind: 'content', title: 'Hi' } }], p_remove: [] })).status, 200)
+})
+
+test('title-only create gets the Quick add defaults and a reference; preview changes nothing', async () => {
+  const { call, approve, cardCount } = await setup()
+  const preview = await call('/api/v1/content-ideas', { method: 'POST', body: { title: 'What’s in my bag — Japan edition' } })
+  assert.equal(preview.status, 200)
+  assert.equal(preview.body.mode, 'preview')
+  conforms('/api/v1/content-ideas', 'post', 200, preview.body)
+  assert.equal(await cardCount(), 0)
+
+  const { commit } = await approve('/api/v1/content-ideas', 'POST', { title: 'What’s in my bag — Japan edition' })
+  assert.equal(commit.status, 201)
+  conforms('/api/v1/content-ideas', 'post', 201, commit.body)
+  const [made] = commit.body.created
+  assert.match(made.ref, /^IDEA-\d{3}$/)
+  assert.equal(made.phase, 'concept')
+  assert.equal(made.version, 1)
+
+  const full = await call(`/api/v1/content-ideas/${made.ref}`)
+  assert.equal(full.status, 200)
+  conforms('/api/v1/content-ideas/{id}', 'get', 200, full.body)
+  assert.equal(full.body.publishing.priority, 'medium')
+  assert.equal(full.body.publishing.target_post_date, null)
+  assert.equal(full.body.publishing.idea_date, '2026-12-20')
+  assert.equal(full.body.concept.series, null)
+})
+
+test('a commit needs approval, a valid matching token, and a fresh preview', async () => {
+  const { call, tick, cardCount } = await setup()
+  const body = { title: 'Kyoto at night', destination: 'Kyoto' }
+  const preview = (await call('/api/v1/content-ideas', { method: 'POST', body })).body
+  const commit = (extra, idem = 'k-1') => call('/api/v1/content-ideas', { method: 'POST', body: { ...body, mode: 'commit', preview_token: preview.preview_token, ...extra }, headers: { 'Idempotency-Key': idem } })
+
+  assert.equal((await commit({})).body.error.code, 'approval_required')
+  assert.equal((await call('/api/v1/content-ideas', { method: 'POST', body: { ...body, mode: 'commit', user_approved: true, preview_token: 'abc.def' }, headers: { 'Idempotency-Key': 'k' } })).body.error.code, 'invalid_preview')
+  const changed = await call('/api/v1/content-ideas', { method: 'POST', body: { ...body, title: 'Osaka at night', mode: 'commit', user_approved: true, preview_token: preview.preview_token }, headers: { 'Idempotency-Key': 'k-2' } })
+  assert.equal(changed.body.error.code, 'preview_mismatch')
+  assert.equal((await commit({ user_approved: true }, '')).body.error.code, 'idempotency_key_required')
+  const tampered = preview.preview_token.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A'))
+  assert.equal((await call('/api/v1/content-ideas', { method: 'POST', body: { ...body, mode: 'commit', user_approved: true, preview_token: tampered }, headers: { 'Idempotency-Key': 'k-3' } })).body.error.code, 'invalid_preview')
+  tick(16 * 60 * 1000)
+  assert.equal((await commit({ user_approved: true })).body.error.code, 'preview_expired')
+  assert.equal(await cardCount(), 0)
+})
+
+test('a batch is validated as a whole: one bad idea means none are created', async () => {
+  const { call, approve, cardCount } = await setup()
+  const bad = await call('/api/v1/content-ideas', { method: 'POST', body: { ideas: [{ title: 'Good' }, { title: 'Bad', platform: 'myspace' }, { destination: 'No title' }] } })
+  assert.equal(bad.status, 400)
+  conforms('/api/v1/content-ideas', 'post', 400, bad.body)
+  assert.deepEqual(bad.body.error.details.map((d) => d.field).sort(), ['ideas[1].platform', 'ideas[2].title'])
+  assert.equal(await cardCount(), 0)
+
+  const ideas = Array.from({ length: 20 }, (_, i) => ({ title: `Idea ${i + 1}` }))
+  const { commit } = await approve('/api/v1/content-ideas', 'POST', { ideas })
+  assert.equal(commit.status, 201)
+  const refs = commit.body.created.map((item) => item.ref)
+  assert.equal(new Set(refs).size, 20)
+  assert.equal((await call('/api/v1/content-ideas', { method: 'POST', body: { ideas: [...ideas, { title: '21' }] } })).body.error.code, 'too_many')
+})
+
+test('concurrent creates never share a reference', async () => {
+  const { approve } = await setup()
+  const results = await Promise.all(Array.from({ length: 8 }, (_, i) => approve('/api/v1/content-ideas', 'POST', { ideas: [{ title: `Parallel ${i}a` }, { title: `Parallel ${i}b` }] })))
+  const refs = results.flatMap((result) => result.commit.body.created.map((item) => item.ref))
+  assert.equal(refs.length, 16)
+  assert.equal(new Set(refs).size, 16)
+})
+
+test('retrying a create with the same key returns the first result; a different body with that key is refused', async () => {
+  const { call, approve, cardCount } = await setup()
+  const body = { title: 'Retry me' }
+  const preview = (await call('/api/v1/content-ideas', { method: 'POST', body })).body
+  const send = (b) => call('/api/v1/content-ideas', { method: 'POST', body: { ...b, mode: 'commit', preview_token: preview.preview_token, user_approved: true }, headers: { 'Idempotency-Key': 'same-key' } })
+  const first = await send(body)
+  const again = await send(body)
+  assert.equal(first.status, 201)
+  assert.equal(again.status, 200)
+  assert.equal(again.body.replayed, true)
+  assert.deepEqual(again.body.created.map((c) => c.id), first.body.created.map((c) => c.id))
+  assert.equal(await cardCount(), 1)
+
+  const other = await approve('/api/v1/content-ideas', 'POST', { title: 'Something else' }, { idem: 'same-key' })
+  assert.equal(other.commit.status, 409)
+  assert.equal(other.commit.body.error.code, 'idempotency_conflict')
+})
+
+test('likely duplicates are flagged and blocked unless approved or excluded', async () => {
+  const { approve, call } = await setup()
+  await approve('/api/v1/content-ideas', 'POST', { title: 'Hawker guide', destination: 'Singapore', platform: 'ig-reel' })
+  const preview = await call('/api/v1/content-ideas', { method: 'POST', body: { ideas: [{ title: '  hawker   GUIDE ', destination: 'singapore', platform: 'ig-reel' }, { title: 'Hawker guide', destination: 'Singapore', platform: 'tiktok' }] } })
+  assert.equal(preview.body.ideas[0].possible_duplicates[0].ref, 'IDEA-001')
+  assert.equal(preview.body.ideas[1].possible_duplicates, undefined) // another platform is a different post
+
+  const blocked = await approve('/api/v1/content-ideas', 'POST', { title: 'Hawker guide', destination: 'Singapore', platform: 'ig-reel' })
+  assert.equal(blocked.commit.status, 409)
+  assert.equal(blocked.commit.body.error.code, 'duplicate')
+
+  const allowed = await approve('/api/v1/content-ideas', 'POST', { title: 'Hawker guide', destination: 'Singapore', platform: 'ig-reel', allow_duplicate: true })
+  assert.equal(allowed.commit.status, 201)
+
+  const partial = await approve('/api/v1/content-ideas', 'POST', { ideas: [{ title: 'Hawker guide', destination: 'Singapore', platform: 'ig-reel' }, { title: 'Brand new' }] }, { extra: { exclude: ['0'] } })
+  assert.equal(partial.commit.status, 201)
+  assert.deepEqual(partial.commit.body.created.map((c) => c.title), ['Brand new'])
+})
+
+test('updates: partial, append without duplicates, preferred hook, clearing, and the rest left alone', async () => {
+  const { approve, call } = await setup()
+  const { commit } = await approve('/api/v1/content-ideas', 'POST', { title: 'Nikko in 3 nights', hooks: ['Hook A'], script: 'Full script', notes: 'Bring a jacket', caption: 'Old caption', target_post_date: '2027-01-10' })
+  const ref = commit.body.created[0].ref
+  const read = async () => (await call(`/api/v1/content-ideas/${ref}`)).body
+
+  const one = await approve(`/api/v1/content-ideas/${ref.toLowerCase()}`, 'PATCH', { expected_version: 1, caption: 'New caption', priority: 'high' })
+  assert.equal(one.preview.status, 200)
+  conforms('/api/v1/content-ideas/{id}', 'patch', 200, one.preview.body)
+  const captionChange = one.preview.body.changes.find((c) => c.field === 'caption')
+  assert.equal(captionChange.action, 'replace')
+  assert.equal(captionChange.replaces_creative_content, true)
+  assert.equal(captionChange.current, 'Old caption')
+  assert.equal(one.commit.status, 200)
+  conforms('/api/v1/content-ideas/{id}', 'patch', 200, one.commit.body)
+  assert.deepEqual(one.commit.body.changed_fields.sort(), ['caption', 'priority'])
+  assert.equal(one.commit.body.version, 2)
+  let idea = await read()
+  assert.equal(idea.creative.caption, 'New caption')
+  assert.equal(idea.creative.script, 'Full script') // untouched
+  assert.deepEqual(idea.creative.hooks, ['Hook A'])
+  assert.equal(idea.production.notes, 'Bring a jacket')
+
+  const two = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 2, append: { hooks: ['hook a', 'Hook B', 'Hook C'], notes: 'Onsen at night', shot_list: [{ text: 'Shinkyo bridge' }, 'Kegon falls'] }, preferred_hook: 'Hook B' })
+  assert.equal(two.commit.status, 200)
+  idea = await read()
+  assert.deepEqual(idea.creative.hooks, ['Hook A', 'Hook B', 'Hook C'])
+  assert.equal(idea.creative.preferred_hook, 'Hook B')
+  assert.equal(idea.production.notes, 'Bring a jacket\n\nOnsen at night')
+  assert.deepEqual(idea.production.shot_list.map((s) => s.text), ['Shinkyo bridge', 'Kegon falls'])
+
+  // Retrying the same append adds nothing.
+  const three = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 3, append: { hooks: ['Hook B'], notes: 'Onsen at night', shot_list: ['kegon FALLS'] } })
+  assert.equal(three.preview.body.changes.length, 0)
+  assert.equal(three.commit, undefined)
+
+  const bad = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 3, preferred_hook: 'Not a hook' } })
+  assert.equal(bad.body.error.details[0].code, 'not_a_hook')
+
+  const cleared = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 3, target_post_date: null, footage_status: 'filmed' })
+  assert.equal(cleared.commit.status, 200)
+  idea = await read()
+  assert.equal(idea.publishing.target_post_date, null)
+  assert.equal(idea.production.footage_status, 'filmed')
+  assert.equal(idea.publishing.phase, 'concept') // a post date never implies "scheduled"
+
+  const protectedField = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 4, ref: 'IDEA-999', version: 9 } })
+  assert.equal(protectedField.status, 400)
+  assert.deepEqual(protectedField.body.error.details.map((d) => d.code), ['protected_field', 'protected_field'])
+  assert.equal((await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 4, title: null } })).body.error.details[0].code, 'not_clearable')
+  assert.equal((await read()).ref, ref) // references never change
+})
+
+test('excluding one change at commit applies the rest', async () => {
+  const { approve, call } = await setup()
+  const ref = (await approve('/api/v1/content-ideas', 'POST', { title: 'Bali', caption: 'Keep this caption' })).commit.body.created[0].ref
+  const result = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, caption: 'Replace it', music: 'Some song' }, { extra: { exclude: ['caption'] } })
+  assert.deepEqual(result.commit.body.changed_fields, ['music'])
+  const idea = (await call(`/api/v1/content-ideas/${ref}`)).body
+  assert.equal(idea.creative.caption, 'Keep this caption')
+  assert.equal(idea.creative.music, 'Some song')
+  const sneaky = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 2, notes: 'x' }, { extra: { exclude: ['title'] } })
+  assert.equal(sneaky.commit.body.error.code, 'invalid_request')
+})
+
+test('a stale update can’t overwrite newer changes made on the website, and a retried update replays', async () => {
+  const { approve, call, site } = await setup()
+  const ref = (await approve('/api/v1/content-ideas', 'POST', { title: 'Kyoto', caption: 'v1' })).commit.body.created[0].ref
+  const idea = (await call(`/api/v1/content-ideas/${ref}`)).body
+
+  // Preview made, then the idea is edited on the website before the commit.
+  const preview = (await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 1, caption: 'from ChatGPT' } })).body
+  const planner = (await site('/api/planner')).body.cards
+  const card = planner.find((c) => c.id === idea.id)
+  assert.equal(card.ref, ref)
+  const saved = await site('/api/planner', { method: 'PUT', body: { save: [{ ...card, caption: 'edited on the website' }], remove: [] } })
+  assert.equal(saved.status, 200)
+  const late = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 1, caption: 'from ChatGPT', mode: 'commit', preview_token: preview.preview_token, user_approved: true } })
+  assert.equal(late.status, 409)
+  conforms('/api/v1/content-ideas/{id}', 'patch', 409, late.body)
+  assert.equal((await call(`/api/v1/content-ideas/${ref}`)).body.creative.caption, 'edited on the website')
+
+  // A retry of an update that succeeded returns its result instead of failing.
+  const ok = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 2, music: 'A song' }, { idem: 'patch-1' })
+  assert.equal(ok.commit.status, 200)
+  const retry = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 2, music: 'A song', mode: 'commit', preview_token: ok.preview.body.preview_token, user_approved: true }, headers: { 'Idempotency-Key': 'patch-1' } })
+  assert.equal(retry.status, 200)
+  assert.equal(retry.body.replayed, true)
+  assert.equal(retry.body.version, ok.commit.body.version)
+})
+
+test('the website can’t overwrite an idea changed through the API since the page loaded it, and never deletes ideas it didn’t know about', async () => {
+  const { approve, site } = await setup()
+  const first = (await approve('/api/v1/content-ideas', 'POST', { title: 'Loaded idea' })).commit.body.created[0]
+  const pageCopy = (await site('/api/planner')).body.cards
+  await approve(`/api/v1/content-ideas/${first.ref}`, 'PATCH', { expected_version: 1, caption: 'ChatGPT caption' })
+  const second = (await approve('/api/v1/content-ideas', 'POST', { title: 'Created while the page was open' })).commit.body.created[0]
+
+  const stale = await site('/api/planner', { method: 'PUT', body: { save: [{ ...pageCopy[0], title: 'Renamed on the page' }], remove: [] } })
+  assert.equal(stale.status, 409)
+  assert.equal(stale.body.conflict, true)
+  const now = (await site('/api/planner')).body.cards
+  assert.equal(now.find((c) => c.id === first.id).caption, 'ChatGPT caption')
+  assert.ok(now.some((c) => c.id === second.id))
+
+  // A page from before this change (sending its whole old list) is turned away instead of deleting anything.
+  const oldPage = await site('/api/planner', { method: 'PUT', body: { cards: pageCopy } })
+  assert.equal(oldPage.status, 409)
+  assert.equal((await site('/api/planner')).body.cards.length, 2)
+})
+
+test('ideas created through the API show up on the website with all their details', async () => {
+  const { approve, site } = await setup()
+  const series = await approve('/api/v1/series', 'POST', { name: 'Japan by train' })
+  assert.equal(series.commit.status, 201)
+  conforms('/api/v1/series', 'post', 201, series.commit.body)
+  const seriesId = series.commit.body.series.id
+  await approve('/api/v1/content-ideas', 'POST', { title: 'Nikko', series_id: seriesId, platform: 'tiktok', footage_status: 'not-filmed', hooks: ['One', 'Two'], preferred_hook: 'Two', shot_list: ['Bridge'] })
+  const card = (await site('/api/planner')).body.cards.find((c) => c.title === 'Nikko')
+  assert.equal(card.seriesId, seriesId)
+  assert.equal(card.footage, 'not-filmed')
+  assert.equal(card.preferredHook, 'Two')
+  assert.equal(card.shots[0].text, 'Bridge')
+  assert.match(card.ref, /^IDEA-/)
+
+  // The website keeps working as before: edit, duplicate (new reference), delete.
+  const edited = await site('/api/planner', { method: 'PUT', body: { save: [{ ...card, title: 'Nikko in 3 nights' }], remove: [] } })
+  assert.equal(edited.status, 200)
+  const copy = { ...card, id: 'copy-1', ref: '', version: undefined, title: 'Nikko for YouTube' }
+  const dup = await site('/api/planner', { method: 'PUT', body: { save: [copy], remove: [] } })
+  const copied = dup.body.cards.find((c) => c.id === 'copy-1')
+  assert.notEqual(copied.ref, card.ref)
+  assert.match(copied.ref, /^IDEA-/)
+  const gone = await site('/api/planner', { method: 'PUT', body: { save: [], remove: [{ id: 'copy-1', version: copied.version }] } })
+  assert.equal(gone.status, 200)
+  assert.ok(!gone.body.cards.some((c) => c.id === 'copy-1'))
+})
+
+test('series: an existing name (any case) returns the existing series instead of a copy', async () => {
+  const { approve, call } = await setup()
+  const first = await approve('/api/v1/series', 'POST', { name: 'Singapore weekends' })
+  const again = await call('/api/v1/series', { method: 'POST', body: { name: '  singapore WEEKENDS ' } })
+  assert.equal(again.status, 200)
+  assert.equal(again.body.existing.id, first.commit.body.series.id)
+  conforms('/api/v1/series', 'post', 200, again.body)
+  const meta = await call('/api/v1/content-metadata')
+  conforms('/api/v1/content-metadata', 'get', 200, meta.body)
+  assert.deepEqual(meta.body.series.map((s) => s.name), ['Singapore weekends'])
+})
+
+test('listing: compact summaries, filters, search, reference lookup, sorting and stable pages', async () => {
+  const { approve, call } = await setup()
+  await approve('/api/v1/content-ideas', 'POST', { ideas: [
+    { title: 'Kyoto temples', destination: 'Kyoto', platform: 'tiktok', priority: 'high', script: 'Long script…', target_post_date: '2027-01-05' },
+    { title: 'Osaka food', destination: 'Osaka', platform: 'ig-reel', footage_status: 'filmed', caption: 'Yum' },
+    { title: 'Published one', destination: 'Kyoto', phase: 'scheduled', target_post_date: '2026-12-01' },
+    ...Array.from({ length: 12 }, (_, i) => ({ title: `Filler ${String(i).padStart(2, '0')}` })),
+  ] })
+  await approve('/api/v1/content-ideas', 'POST', { ideas: Array.from({ length: 10 }, (_, i) => ({ title: `Filler ${String(i + 12).padStart(2, '0')}` })) })
+
+  const page = await call('/api/v1/content-ideas')
+  assert.equal(page.status, 200)
+  conforms('/api/v1/content-ideas', 'get', 200, page.body)
+  assert.equal(page.body.items.length, 20)
+  const kyoto = (await call('/api/v1/content-ideas?q=KYOTO%20temples')).body.items
+  assert.equal(kyoto.length, 1)
+  assert.equal(kyoto[0].has_script, true)
+  assert.equal(kyoto[0].script, undefined) // full text only on the detail endpoint
+  assert.equal(kyoto[0].caption, undefined)
+
+  const byRef = (await call(`/api/v1/content-ideas?ref=${kyoto[0].ref.toLowerCase()}`)).body.items
+  assert.deepEqual(byRef.map((i) => i.title), ['Kyoto temples'])
+  assert.equal((await call('/api/v1/content-ideas?destination=kyoto&scheduled=true')).body.items[0].title, 'Published one') // published content is readable
+  assert.deepEqual((await call('/api/v1/content-ideas?platform=tiktok,ig-reel&sort=priority')).body.items.map((i) => i.title), ['Kyoto temples', 'Osaka food'])
+  assert.deepEqual((await call('/api/v1/content-ideas?footage_status=filmed')).body.items.map((i) => i.title), ['Osaka food'])
+  assert.deepEqual((await call('/api/v1/content-ideas?post_date_from=2027-01-01')).body.items.map((i) => i.title), ['Kyoto temples'])
+  assert.deepEqual(Object.keys((await call('/api/v1/content-ideas?q=osaka&fields=title,phase')).body.items[0]).sort(), ['id', 'phase', 'ref', 'title'])
+
+  // Walk every page by title: each idea exactly once, in order.
+  const seen = []
+  let cursor = null
+  do {
+    const result = (await call(`/api/v1/content-ideas?sort=created&order=asc&limit=7&include_total=true${cursor ? `&cursor=${cursor}` : ''}`)).body
+    assert.equal(result.total, 25)
+    seen.push(...result.items.map((item) => item.ref))
+    cursor = result.next_cursor
+  } while (cursor)
+  assert.equal(seen.length, 25)
+  assert.equal(new Set(seen).size, 25)
+
+  const wrong = await call('/api/v1/content-ideas?phase=done&limit=500&colour=red')
+  assert.equal(wrong.status, 400)
+  conforms('/api/v1/content-ideas', 'get', 400, wrong.body)
+  assert.deepEqual(wrong.body.error.details.map((d) => d.field).sort(), ['colour', 'limit', 'phase'])
+  assert.equal((await call('/api/v1/content-ideas?cursor=garbage')).body.error.details[0].code, 'invalid_cursor')
+})
+
+test('detail: by id or reference, selected fields, and 404 for unknown or SEO cards', async () => {
+  const { approve, call, site } = await setup()
+  const made = (await approve('/api/v1/content-ideas', 'POST', { title: 'Bali villa tour', caption: 'Cap', script: 'Script' })).commit.body.created[0]
+  const byId = await call(`/api/v1/content-ideas/${made.id}`)
+  const byRef = await call(`/api/v1/content-ideas/${made.ref}`)
+  assert.deepEqual(byId.body, byRef.body)
+  const some = (await call(`/api/v1/content-ideas/${made.ref}?fields=caption,script`)).body
+  assert.deepEqual(Object.keys(some).sort(), ['created_at', 'creative', 'id', 'ref', 'updated_at', 'version'])
+  assert.deepEqual(some.creative, { caption: 'Cap', script: 'Script' })
+  const missing = await call('/api/v1/content-ideas/IDEA-999')
+  assert.equal(missing.status, 404)
+  conforms('/api/v1/content-ideas/{id}', 'get', 404, missing.body)
+  await site('/api/planner', { method: 'PUT', body: { save: [{ id: 'seo-x', kind: 'seo', title: 'SEO thing' }], remove: [] } })
+  assert.equal((await call('/api/v1/content-ideas/seo-x')).status, 404)
+})
+
+test('activity is recorded for API writes, with field names but no creative text', async () => {
+  const { approve, fake } = await setup()
+  const ref = (await approve('/api/v1/content-ideas', 'POST', { title: 'Log me', script: 'SECRET SCRIPT TEXT' })).commit.body.created[0].ref
+  await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, caption: 'PRIVATE CAPTION' })
+  const { rows } = await fake.sql('select action, ref, fields, integration from studio_api_activity order by id')
+  assert.deepEqual(rows.map((row) => [row.action, row.ref]), [['create_idea', ref], ['update_idea', ref]])
+  assert.deepEqual(rows[1].fields, ['caption'])
+  assert.equal(rows[0].integration, 'Test integration')
+  assert.ok(!JSON.stringify(rows).includes('SECRET') && !JSON.stringify(rows).includes('PRIVATE'))
+})
+
+test('rate limit: more than 120 requests a minute get 429', async () => {
+  const { call } = await setup()
+  let last
+  for (let i = 0; i < 121; i += 1) last = await call('/api/v1/content-metadata')
+  assert.equal(last.status, 429)
+  conforms('/api/v1/content-metadata', 'get', 429, last.body)
+})
+
+test('errors never leak SQL or internals, and oversized or non-JSON bodies are refused', async () => {
+  const { call } = await setup()
+  const big = await call('/api/v1/content-ideas', { method: 'POST', body: { title: 'x', notes: 'y'.repeat(300_000) } })
+  assert.equal(big.status, 413)
+  const request = new Request('https://studio.test/api/v1/content-ideas', { method: 'POST', headers: { Authorization: 'Bearer csk_' + 'a'.repeat(43) }, body: '{nope' })
+  const response = await handle(request, {}, {})
+  const text = await response.text()
+  assert.ok(!/select|insert|postgres|supabase\.co|stack/i.test(text))
+  const http = await handle(new Request('http://content.example.com/api/v1/content-ideas'), {}, {})
+  assert.equal(http.status, 400)
+})

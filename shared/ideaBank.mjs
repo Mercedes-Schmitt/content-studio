@@ -1,0 +1,139 @@
+// The idea bank's rules: search, filters, the quick-filter counts, what an idea needs next, and series housekeeping.
+// Plain functions with no page code, so they can be tested on their own.
+import { FOOTAGE, PHASES, labelOf } from './plannerFields.mjs'
+
+const RANK = { high: 0, medium: 1, low: 2 }
+const isOpen = (card) => card.phase !== 'scheduled'
+
+// The three quick filters above the list. "To film" and "To edit" go by the footage status you set on an idea, so an
+// idea only shows up there once it has one. Scheduled ideas are done, so they're never in either.
+export const QUICK_FILTERS = [
+  { id: 'all', label: 'All ideas', test: () => true },
+  { id: 'film', label: 'To film', test: (card) => isOpen(card) && ['not-filmed', 'partial'].includes(card.footage) },
+  { id: 'edit', label: 'To edit', test: (card) => isOpen(card) && ['filmed', 'not-required'].includes(card.footage) },
+]
+
+export const quickCounts = (cards) => Object.fromEntries(QUICK_FILTERS.map((filter) => [filter.id, cards.filter(filter.test).length]))
+
+// What the idea needs next, shown on its card: filming or editing when the footage status says so, otherwise its phase.
+export function nextAction(card) {
+  if (!isOpen(card)) return { id: 'scheduled', label: 'Scheduled' }
+  if (card.footage === 'not-filmed') return { id: 'film', label: 'To film' }
+  if (card.footage === 'partial') return { id: 'film', label: 'Finish filming' }
+  if (card.footage === 'filmed' || card.footage === 'not-required') return { id: 'edit', label: 'To edit' }
+  return { id: card.phase || 'concept', label: labelOf(PHASES, card.phase) || 'Concept' }
+}
+
+export const SORTS = {
+  newest: { label: 'Newest idea first', compare: (a, b) => (b.ideaDate || '').localeCompare(a.ideaDate || '') || (b.created || '').localeCompare(a.created || '') },
+  postDate: { label: 'Post date (soonest first)', compare: (a, b) => (a.postDate || '9999').localeCompare(b.postDate || '9999') },
+  priority: { label: 'Priority', compare: (a, b) => (RANK[a.priority] ?? 1) - (RANK[b.priority] ?? 1) || (a.postDate || '9999').localeCompare(b.postDate || '9999') },
+}
+
+// The filter menu's choices. A blank value means "any".
+export const BLANK_FILTERS = { priority: '', phase: '', platform: '', series: '', pillar: '' }
+export const activeFilterCount = (filters) => Object.values(filters).filter(Boolean).length
+
+// The filter value for "no platform yet" / "no series".
+export const NONE = 'none'
+
+export function matchesFilters(card, filters) {
+  if (filters.priority && card.priority !== filters.priority) return false
+  if (filters.phase && card.phase !== filters.phase) return false
+  if (filters.platform && (card.platform || NONE) !== filters.platform) return false
+  if (filters.series && (card.seriesId || NONE) !== filters.series) return false
+  if (filters.pillar && card.pillar !== filters.pillar) return false
+  return true
+}
+
+// Search looks at the words you'd remember an idea by: its reference (IDEA-012), title, destination, series, hooks, caption and notes.
+export function matchesSearch(card, query, seriesNames = {}) {
+  const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean)
+  if (!words.length) return true
+  const haystack = [card.ref, card.title, card.destination, seriesNames[card.seriesId], card.inspiration, card.caption, card.notes, ...(card.hooks || [])]
+    .filter(Boolean).join(' ').toLowerCase()
+  return words.every((word) => haystack.includes(word))
+}
+
+/** The bank's list: search and menu filters first (the quick-filter counts are taken from that), then the quick filter. */
+export function bankView(cards, { query = '', filters = BLANK_FILTERS, quick = 'all', sort = 'newest', seriesNames = {} } = {}) {
+  const matching = cards.filter((card) => matchesSearch(card, query, seriesNames) && matchesFilters(card, filters))
+  const test = QUICK_FILTERS.find((filter) => filter.id === quick)?.test || QUICK_FILTERS[0].test
+  const rows = matching.filter(test).sort((SORTS[sort] || SORTS.newest).compare)
+  return { rows, counts: quickCounts(matching) }
+}
+
+// Destinations you've used before, for the suggestions under the Destination field. Same place typed twice in
+// different cases shows once, spelled the way it was first typed.
+export function destinationsOf(cards) {
+  const seen = new Map()
+  for (const card of cards) {
+    const name = String(card.destination || '').trim()
+    if (name && !seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name)
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b))
+}
+
+export const footageLabel = (id) => labelOf(FOOTAGE, id)
+
+// ---- Series ------------------------------------------------------------------------------------------------------
+
+export const seriesOf = (cards) => cards.filter((card) => card.kind === 'series').sort((a, b) => a.title.localeCompare(b.title))
+export const seriesNamesOf = (cards) => Object.fromEntries(cards.filter((card) => card.kind === 'series').map((card) => [card.id, card.title]))
+export const ideasInSeries = (cards, seriesId) => cards.filter((card) => card.kind === 'content' && card.seriesId === seriesId).length
+
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** Why a series name can't be used, or '' if it's fine. Names are compared ignoring case and outer spaces. */
+export function seriesNameProblem(cards, name, exceptId = '') {
+  const clean = String(name || '').trim()
+  if (!clean) return 'Give the series a name.'
+  if (clean.length > 80) return 'Keep the name under 80 characters.'
+  const taken = seriesOf(cards).find((series) => series.id !== exceptId && sameName(series.title, clean))
+  return taken ? `There’s already a series called “${taken.title}”.` : ''
+}
+
+/** Every card after deleting a series: the series goes, its ideas stay and just have no series. */
+export function withoutSeries(cards, seriesId, stamp) {
+  return cards
+    .filter((card) => !(card.kind === 'series' && card.id === seriesId))
+    .map((card) => (card.kind === 'content' && card.seriesId === seriesId ? { ...card, seriesId: '', updated: stamp } : card))
+}
+
+// ---- The idea page ---------------------------------------------------------------------------------------------
+
+// What a new idea starts with (Quick add, the New idea page and the API): only the title is needed.
+export const IDEA_DEFAULTS = {
+  kind: 'content', phase: 'concept', priority: 'medium', types: [], platform: '', postDate: '',
+  inspiration: '', hooks: [], caption: '', music: '', script: '', notes: '',
+}
+
+// The optional extras, blank. Older ideas get these when they're opened, so every field has something to show.
+export const EXTRA_DEFAULTS = { destination: '', seriesId: '', pillar: '', footage: '', effort: '', preferredHook: '', shots: [] }
+
+/** An idea as it would be saved: trimmed text, no empty hooks or shot lines, and a preferred hook that still exists. */
+export function finishedIdea(draft) {
+  const hooks = (draft.hooks || []).map((hook) => hook.trim()).filter(Boolean)
+  const preferred = String(draft.preferredHook || '').trim()
+  return {
+    ...EXTRA_DEFAULTS,
+    ...draft,
+    title: String(draft.title || '').trim(),
+    destination: String(draft.destination || '').trim(),
+    hooks,
+    preferredHook: hooks.includes(preferred) ? preferred : '',
+    shots: (draft.shots || []).map((shot) => ({ ...shot, text: shot.text.trim() })).filter((shot) => shot.text),
+  }
+}
+
+const EDITABLE = ['title', 'inspiration', 'destination', 'seriesId', 'pillar', 'effort', 'hooks', 'preferredHook', 'caption', 'script', 'music',
+  'types', 'footage', 'shots', 'notes', 'platform', 'phase', 'priority', 'postDate', 'ideaDate']
+
+/** Whether the page has changes that haven't been saved, comparing what would be saved with what was loaded. */
+export function hasUnsavedChanges(draft, saved) {
+  const a = finishedIdea(draft)
+  const b = finishedIdea(saved)
+  return EDITABLE.some((field) => JSON.stringify(a[field] ?? '') !== JSON.stringify(b[field] ?? ''))
+}
+
+export const shotProgress = (shots = []) => ({ done: shots.filter((shot) => shot.done && shot.text.trim()).length, total: shots.filter((shot) => shot.text.trim()).length })

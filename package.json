@@ -1,0 +1,27 @@
+{
+  "name": "content-studio",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node --test server/*.test.mjs server/api/*.test.mjs shared/*.test.mjs",
+    "stories": "node scripts/sync-stories.mjs",
+    "deploy": "node scripts/deploy.mjs",
+    "test:integration": "node --test --test-concurrency=1 server/integration/*.test.mjs",
+    "test:all": "npm test && npm run test:integration && npm run api:docs -- --check",
+    "check": "npm run test:all && npm run build",
+    "api:docs": "node scripts/build-openapi.mjs"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@vitejs/plugin-react": "^6.3.0",
+    "vite": "^8.4.1",
+    "wrangler": "^4.173.1"
+  }
+}
