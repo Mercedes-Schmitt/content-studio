@@ -191,7 +191,7 @@
             "name": "sort",
             "in": "query",
             "required": false,
-            "description": "created, updated (default), post_date or priority.",
+            "description": "rank (your backlog order, 1 first), created, updated (default), post_date or priority.",
             "schema": {
               "type": "string"
             }
@@ -200,7 +200,7 @@
             "name": "order",
             "in": "query",
             "required": false,
-            "description": "asc or desc (default desc; asc for priority and post_date).",
+            "description": "asc or desc (default desc; asc for rank, priority and post_date).",
             "schema": {
               "type": "string"
             }
@@ -239,7 +239,7 @@
             "name": "fields",
             "in": "query",
             "required": false,
-            "description": "Comma-separated subset of: title, destination, series_id, platform, phase, priority, content_types, content_pillar, footage_status, estimated_effort, target_post_date, created_at, updated_at, version, has_hooks, has_caption, has_script, has_shot_list. id and ref are always returned.",
+            "description": "Comma-separated subset of: rank, title, destination, series_id, platform, phase, priority, content_types, content_pillar, footage_status, estimated_effort, target_post_date, created_at, updated_at, version, has_hooks, has_caption, has_script, has_shot_list. id and ref are always returned.",
             "schema": {
               "type": "string"
             }
@@ -1599,6 +1599,13 @@
             ],
             "description": "Permanent human-readable reference, e.g. IDEA-012."
           },
+          "rank": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Position in your backlog (1 = top), as shown on the website. Changes when ideas are re-ranked; use ref to refer to an idea permanently."
+          },
           "title": {
             "type": "string",
             "maxLength": 200
@@ -1745,6 +1752,7 @@
         "required": [
           "id",
           "ref",
+          "rank",
           "version",
           "created_at",
           "updated_at"
@@ -1758,6 +1766,13 @@
               "string",
               "null"
             ]
+          },
+          "rank": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Position in the backlog (1 = top)."
           },
           "version": {
             "type": "integer"
@@ -2125,6 +2140,13 @@
                         "null"
                       ],
                       "description": "Permanent human-readable reference, e.g. IDEA-012."
+                    },
+                    "rank": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "description": "Position in your backlog (1 = top), as shown on the website. Changes when ideas are re-ranked; use ref to refer to an idea permanently."
                     },
                     "title": {
                       "type": "string",
@@ -2733,6 +2755,7 @@
   "x-protected-fields": [
     "id",
     "ref",
+    "rank",
     "version",
     "created_at",
     "updated_at",

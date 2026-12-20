@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react'
-import { seriesNamesOf, withoutSeries } from '../../shared/ideaBank.mjs'
+import { bottomRank, moveIdea, rankBelow, rankNumbers, rankOrder, seriesNamesOf, withoutSeries } from '../../shared/ideaBank.mjs'
 import { PHASES, PRIORITIES, PlatformIcon, RANK, blankIdea, duplicateOf, formatDate, labelOf, newId, now, phaseIndex } from '../planner/bits.jsx'
 import { IdeaBank } from '../planner/IdeaBank.jsx'
 import { CalendarView } from '../planner/CalendarView.jsx'
@@ -47,12 +47,23 @@ export function PlannerPage({ route = '' }) {
   }, [route, cards])
 
   // Saves the idea as it is, adds its copy, and opens the copy so a platform can be picked.
-  const duplicate = (card) => { const copy = { ...duplicateOf(card), created: now() }; upsert(card, copy); openIdea(copy.id) }
+  // The copy goes just below the original in the backlog.
+  const duplicate = (card) => {
+    const ideas = (cards || []).filter((item) => item.kind === 'content')
+    const copy = { ...duplicateOf(card), rank: rankBelow(ideas, card), created: now() }
+    upsert(card, copy)
+    openIdea(copy.id)
+  }
+  // Re-ranking saves only the ideas whose rank changed (normally just the one moved).
+  const ideasNow = () => (cards || []).filter((item) => item.kind === 'content')
+  const moveTo = (visibleIds, id, toIndex) => { const changed = moveIdea(ideasNow(), visibleIds, id, toIndex); if (changed.length) upsert(...changed) }
+  const moveEdge = (id, edge) => { const order = rankOrder(ideasNow()).map((card) => card.id); moveTo(order, id, edge === 'top' ? 0 : order.length) }
 
   function addPasted(text) {
     const titles = text.split('\n').map((line) => line.replace(/^\s*([-*•]|\d+[.)])\s*/, '').trim()).filter(Boolean)
     const created = now()
-    save([...cards, ...titles.map((title) => ({ ...blankIdea({ title: title.slice(0, 200) }), created, updated: created }))])
+    const start = bottomRank(ideasNow())
+    save([...cards, ...titles.map((title, i) => ({ ...blankIdea({ title: title.slice(0, 200), rank: start + i * 1000 }), created, updated: created }))])
     setPasting(false)
   }
 
@@ -87,7 +98,12 @@ export function PlannerPage({ route = '' }) {
           cards={cards}
           seriesNames={seriesNamesOf(cards)}
           seriesActions={seriesActions}
-          onSave={(next) => { upsert(next); if (route === 'new') window.location.replace(`#planner/idea/${next.id}`) }}
+          rank={rankNumbers(allContent).get(card.id)}
+          onSave={(next) => {
+            const isFirstSave = !allContent.some((item) => item.id === next.id)
+            upsert(isFirstSave && !Number.isFinite(next.rank) ? { ...next, rank: bottomRank(allContent) } : next) // new ideas join the bottom
+            if (route === 'new') window.location.replace(`#planner/idea/${next.id}`)
+          }}
           onDuplicate={duplicate}
           onDelete={(next) => { remove(next); backToList() }}
           onBack={backToList}
@@ -124,7 +140,7 @@ export function PlannerPage({ route = '' }) {
 
       {cards === null ? <p className="muted">Loading…</p> : (
         <div className="planner-view">
-          {view === 'table' && <IdeaBank cards={cards} ideas={allContent} priority={priorityFilter} setPriority={setPriorityFilter} onAdd={upsert} onOpen={(card) => openIdea(card.id)} onDuplicate={duplicate} />}
+          {view === 'table' && <IdeaBank cards={cards} ideas={allContent} priority={priorityFilter} setPriority={setPriorityFilter} onAdd={upsert} onOpen={(card) => openIdea(card.id)} onDuplicate={duplicate} onMove={moveTo} onMoveEdge={moveEdge} />}
           {view === 'calendar' && <CalendarView ideas={content} onChange={upsert} onOpen={(card) => openIdea(card.id)} />}
           {view === 'board' && <BoardView ideas={content} onChange={upsert} onOpen={(card) => openIdea(card.id)} />}
           {view === 'pickup' && <PickUpList items={pickUp} onOpen={(card) => openIdea(card.id)} onChange={upsert} />}

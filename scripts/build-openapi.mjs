@@ -61,6 +61,7 @@ const summaryProperties = () => {
     if (byName[name]) out[name] = valueSchema(byName[name])
     else if (name === 'created_at' || name === 'updated_at') out[name] = { type: 'string', format: 'date-time' }
     else if (name === 'version') out[name] = { type: ['integer', 'null'] }
+    else if (name === 'rank') out[name] = { type: ['integer', 'null'], description: 'Position in your backlog (1 = top), as shown on the website. Changes when ideas are re-ranked; use ref to refer to an idea permanently.' }
     else out[name] = { type: 'boolean' }
   }
   return out
@@ -95,8 +96,8 @@ const LIST_PARAM_DOCS = {
   updated_since: 'Same as updated_from.',
   updated_to: 'Updated on or before.',
   scheduled: 'true: only phase "scheduled"; false: everything else.',
-  sort: 'created, updated (default), post_date or priority.',
-  order: 'asc or desc (default desc; asc for priority and post_date).',
+  sort: 'rank (your backlog order, 1 first), created, updated (default), post_date or priority.',
+  order: 'asc or desc (default desc; asc for rank, priority and post_date).',
   limit: `Page size, 1-${MAX_PAGE_SIZE} (default ${PAGE_SIZE}).`,
   cursor: 'next_cursor from the previous page (only valid with the same filters and sort).',
   include_total: 'true to also return the number of matching ideas.',
@@ -207,8 +208,8 @@ export function buildSpec() {
         IdeaSummary: { type: 'object', additionalProperties: false, required: ['id', 'ref'], properties: summaryProperties() },
         IdeaList: { type: 'object', additionalProperties: false, required: ['items', 'next_cursor'], properties: { items: { type: 'array', items: ref('IdeaSummary') }, next_cursor: { type: ['string', 'null'] }, total: { type: 'integer' } } },
         IdeaDetail: {
-          type: 'object', additionalProperties: false, required: ['id', 'ref', 'version', 'created_at', 'updated_at'],
-          properties: { id: { type: 'string' }, ref: { type: ['string', 'null'] }, version: { type: 'integer' }, created_at: { type: 'string', format: 'date-time' }, updated_at: { type: 'string', format: 'date-time' }, ...Object.fromEntries(GROUPS.map((group) => [group, groupSchema(group)])) },
+          type: 'object', additionalProperties: false, required: ['id', 'ref', 'rank', 'version', 'created_at', 'updated_at'],
+          properties: { id: { type: 'string' }, ref: { type: ['string', 'null'] }, rank: { type: ['integer', 'null'], description: 'Position in the backlog (1 = top).' }, version: { type: 'integer' }, created_at: { type: 'string', format: 'date-time' }, updated_at: { type: 'string', format: 'date-time' }, ...Object.fromEntries(GROUPS.map((group) => [group, groupSchema(group)])) },
         },
         Change: changeSchema,
         CreatePreview: {

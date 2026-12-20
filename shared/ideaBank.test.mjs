@@ -106,3 +106,64 @@ test('a finished idea drops empty hooks and shots, and forgets a preferred hook 
 test('shot progress ignores blank lines', () => {
   assert.deepEqual(shotProgress([{ text: 'a', done: true }, { text: 'b', done: false }, { text: ' ', done: true }]), { done: 1, total: 2 })
 })
+
+// ---- Rank ----
+import { RANK_STEP, bottomRank, moveIdea, rankNumbers, rankOrder } from './ideaBank.mjs'
+
+const ranked = (id, rank, extra = {}) => idea({ id, title: id, rank, ...extra })
+const apply = (cards, changed) => cards.map((card) => changed.find((c) => c.id === card.id) || card)
+const ids = (cards) => rankOrder(cards).map((card) => card.id)
+
+test('the backlog goes by rank; unranked ideas follow, highest priority and soonest post date first', () => {
+  const cards = [
+    idea({ id: 'u-low', priority: 'low' }),
+    ranked('r2', 2000),
+    idea({ id: 'u-high-late', priority: 'high', postDate: '2027-03-01' }),
+    ranked('r1', 1000),
+    idea({ id: 'u-high-soon', priority: 'high', postDate: '2027-01-01' }),
+  ]
+  assert.deepEqual(ids(cards), ['r1', 'r2', 'u-high-soon', 'u-high-late', 'u-low'])
+  assert.deepEqual([...rankNumbers(cards)].slice(0, 2), [['r1', 1], ['r2', 2]])
+  assert.equal(bottomRank(cards), 3000)
+  assert.equal(bottomRank([idea({ id: 'x' })]), RANK_STEP)
+})
+
+test('moving an idea changes only that idea when there is room between its neighbours', () => {
+  const cards = [ranked('a', 1000), ranked('b', 2000), ranked('c', 3000), ranked('d', 4000)]
+  const changed = moveIdea(cards, ['a', 'b', 'c', 'd'], 'd', 1)
+  assert.deepEqual(changed.map((c) => [c.id, c.rank]), [['d', 1500]])
+  assert.deepEqual(ids(apply(cards, changed)), ['a', 'd', 'b', 'c'])
+  assert.deepEqual(moveIdea(cards, ['a', 'b', 'c', 'd'], 'a', 0), []) // dropped where it was
+  assert.deepEqual(ids(apply(cards, moveIdea(cards, ['a', 'b', 'c', 'd'], 'b', 0))), ['b', 'a', 'c', 'd'])
+  assert.deepEqual(ids(apply(cards, moveIdea(cards, ['a', 'b', 'c', 'd'], 'a', 3))), ['b', 'c', 'd', 'a'])
+})
+
+test('in a filtered list, an idea lands next to the ideas it was dropped between', () => {
+  const cards = [ranked('a', 1000), ranked('x', 2000), ranked('b', 3000), ranked('y', 4000), ranked('c', 5000)]
+  // Only a, b, c are shown; c dropped above b.
+  assert.deepEqual(ids(apply(cards, moveIdea(cards, ['a', 'b', 'c'], 'c', 1))), ['a', 'x', 'c', 'b', 'y'])
+  // a dropped at the end of the shown list: right after c.
+  assert.deepEqual(ids(apply(cards, moveIdea(cards, ['a', 'b', 'c'], 'a', 2))), ['x', 'b', 'y', 'c', 'a'])
+})
+
+test('unranked neighbours, or no room left, number the whole backlog once', () => {
+  const fresh = [idea({ id: 'a', priority: 'high' }), idea({ id: 'b' }), idea({ id: 'c', priority: 'low' })]
+  const changed = moveIdea(fresh, ['a', 'b', 'c'], 'c', 0)
+  assert.deepEqual(ids(apply(fresh, changed)), ['c', 'a', 'b'])
+  assert.deepEqual(changed.map((c) => [c.id, c.rank]).sort(), [['a', 2000], ['b', 3000], ['c', 1000]])
+
+  let cards = [ranked('a', 1000), ranked('b', 1000.0000001), ranked('c', 3000)]
+  cards = apply(cards, moveIdea(cards, ['a', 'b', 'c'], 'c', 1))
+  assert.deepEqual(ids(cards), ['a', 'c', 'b'])
+  assert.ok(cards.every((card) => Number.isInteger(card.rank / RANK_STEP)))
+})
+
+test('many moves in a row keep a clean order', () => {
+  let cards = Array.from({ length: 6 }, (_, i) => ranked(`i${i}`, (i + 1) * RANK_STEP))
+  for (let round = 0; round < 80; round += 1) {
+    const order = ids(cards)
+    cards = apply(cards, moveIdea(cards, order, order[order.length - 1], 1)) // keep dropping the last one second
+    assert.equal(new Set(cards.map((c) => c.rank)).size, 6)
+  }
+  assert.equal(ids(cards).length, 6)
+})
