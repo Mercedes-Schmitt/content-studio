@@ -5,11 +5,13 @@ planner, SEO to-dos, Reddit answers to share, analytics shortcuts and the publis
 
 It runs on Cloudflare at **content.actuallyonmymind.com**: the built page is served as static files and one small Worker
 handles `/api/*`. Nothing depends on a particular computer. It isn't part of either website and isn't deployed with them.
-It sits outside `apps/` and `packages/`, so it isn't an npm workspace, the root tests don't run it, and the Publish log
-doesn't count its changes as site changes.
+
+This repo is public: it holds code only. Content, drafts, tokens and keys live in the database, in `.env` (never
+committed) and in Cloudflare secrets. The websites are in a separate private repo; the only link is the Share page's
+stories snapshot (`npm run stories`), which reads published stories from that repo's folder next to this one (or
+`SITE_DIR` in `.env`).
 
 ```
-cd studio
 npm install
 npm run dev        # http://127.0.0.1:5300 (page + API together)
 npm test           # fast unit tests
@@ -34,7 +36,7 @@ admin's own token, so Supabase's row-level security applies as well.
 2. In the Supabase SQL editor run `supabase/studio.sql` (tables and rules; then add yourself as admin with the insert at
    the bottom), `supabase/studio-hosting.sql` (the publish log; its last lines set the deploy secret) and
    `supabase/studio-api.sql` (idea references, versions and the external API).
-3. Put the same deploy secret in `.env` as `STUDIO_LOG_SECRET`. The site deploys use it to add a Publish log entry.
+3. Put the same deploy secret in the site repo's `.env` as `STUDIO_LOG_SECRET`. The site deploys use it to add a Publish log entry.
 4. Optional, for SEO reports: create a fine-grained GitHub token with read-only **Contents** access to the site repo, then
    `npx wrangler secret put GITHUB_TOKEN`. Without it the SEO page just stops picking up new daily reports.
 5. `npm run deploy`. The first deploy attaches content.actuallyonmymind.com (Cloudflare creates the DNS record).
@@ -43,7 +45,7 @@ admin's own token, so Supabase's row-level security applies as well.
 
 - **Planner cards** (content ideas and SEO to-dos): Supabase `studio_cards`. A card's hidden `kind` (`content` or `seo`, list
   in `shared/plannerFields.mjs`) decides which page shows it. Supabase's free plan has no automatic backups.
-- **Publish log**: Supabase `studio_publish_log`, appended by `scripts/log-publish.mjs` (repo root) at the end of
+- **Publish log**: Supabase `studio_publish_log`, appended by `scripts/log-publish.mjs` in the site repo at the end of
   `npm run deploy:blog` / `deploy:pro`. Deploy with `-- --note "what went out"`.
 - **SEO reports**: the daily run pushes `report.json` and `indexing.json` to a branch of the site repo; the Worker reads them
   from GitHub (cached ten minutes) and merges new ones into the SEO to-dos (`server/seo.mjs`).

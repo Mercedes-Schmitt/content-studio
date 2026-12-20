@@ -114,7 +114,7 @@ conflict, 413 too large (256 KB), 429 rate limit, 500 server error, 503 not set 
    existing card, gives existing ideas references in the order they were created, and adds the API's tables and
    functions. Until it's run, the website keeps working as before and the API answers 503.
 2. **Preview secret:** a long random string (32+ characters) that signs previews. It's a Worker secret, never in git:
-   `cd studio && npx wrangler secret put STUDIO_API_PREVIEW_SECRET` (and the same line in `studio/.env` for local dev).
+   `npx wrangler secret put STUDIO_API_PREVIEW_SECRET` (and the same line in `.env` for local dev).
    Generate one with `openssl rand -base64 48`.
 3. **Deploy:** `npm run deploy`. Then create a token (above) and give it to the app.
 
@@ -124,7 +124,6 @@ integration token, and those functions do the checking.
 ## Testing
 
 ```
-cd studio
 npm test                  # fast unit tests (no database)
 npm run test:integration  # the API and website against a throwaway in-memory Postgres loaded with the real SQL files
 npm run check             # everything, the OpenAPI freshness check, and the production build
