@@ -1,7 +1,7 @@
 // What each API operation does, as plain functions over the cards already loaded: listing and searching, building a
 // new idea, and working out an update. Nothing here talks to the database, so all of it is unit-tested directly.
 import { cleanCards } from '../planner.mjs'
-import { IDEA_DEFAULTS, EXTRA_DEFAULTS, matchesSearch, seriesNameProblem } from '../../shared/ideaBank.mjs'
+import { IDEA_DEFAULTS, EXTRA_DEFAULTS, RANK_STEP, bottomRank, matchesSearch, rankNumbers, seriesNameProblem } from '../../shared/ideaBank.mjs'
 import { PRIORITIES } from '../../shared/plannerFields.mjs'
 import { ApiError, FIELD, IDEA_FIELDS, PROTECTED_FIELDS, SUMMARY_FIELDS, checkValue, dedupe, dupKey, fieldError, norm } from './fields.mjs'
 
@@ -13,9 +13,12 @@ const REF = /^IDEA-\d{3,}$/i
 /** Turns rows from the database into { card, ref, version, createdAt, updatedAt }, cleaned like every other read. */
 export function toRows(dbRows) {
   const meta = new Map(dbRows.map((row) => [row.id, row]))
-  return cleanCards(dbRows.map((row) => row.data)).map((card) => {
+  const cards = cleanCards(dbRows.map((row) => row.data))
+  // position: the idea's rank # in the backlog (1 = top), the same number the website shows.
+  const positions = rankNumbers(cards.filter((card) => card.kind === 'content'))
+  return cards.map((card) => {
     const row = meta.get(card.id)
-    return { card: { ...EXTRA_DEFAULTS, ...card }, ref: row.ref || null, version: row.version, createdAt: new Date(row.created_at).toISOString(), updatedAt: new Date(row.updated_at).toISOString() }
+    return { card: { ...EXTRA_DEFAULTS, ...card }, ref: row.ref || null, version: row.version, position: positions.get(card.id) ?? null, createdAt: new Date(row.created_at).toISOString(), updatedAt: new Date(row.updated_at).toISOString() }
   })
 }
 export const ideasOf = (rows) => rows.filter((row) => row.card.kind === 'content')
@@ -34,7 +37,7 @@ const ENUM_FILTERS = { platform: 'platform', phase: 'phase', priority: 'priority
 const DATE_FILTERS = ['post_date_from', 'post_date_to', 'created_from', 'created_to', 'updated_from', 'updated_to']
 const OTHER_PARAMS = ['q', 'ref', 'destination', 'series_id', 'scheduled', 'sort', 'order', 'limit', 'cursor', 'include_total', 'fields', 'updated_since']
 export const LIST_PARAMS = [...Object.keys(ENUM_FILTERS), ...DATE_FILTERS, ...OTHER_PARAMS]
-export const SORTS = { created: (row) => row.createdAt, updated: (row) => row.updatedAt, post_date: (row) => row.card.postDate || '', priority: (row) => PRIORITIES.findIndex((p) => p.id === row.card.priority) }
+export const SORTS = { rank: (row) => row.position ?? Infinity, created: (row) => row.createdAt, updated: (row) => row.updatedAt, post_date: (row) => row.card.postDate || '', priority: (row) => PRIORITIES.findIndex((p) => p.id === row.card.priority) }
 const DATEISH = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/
 
 const b64 = (text) => btoa(unescape(encodeURIComponent(text))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
@@ -65,7 +68,7 @@ export function parseListQuery(params) {
 
   query.sort = get('sort') || 'updated'
   if (!SORTS[query.sort]) errors.push(fieldError('sort', 'invalid_value', `Must be one of: ${Object.keys(SORTS).join(', ')}.`))
-  query.order = get('order') || (query.sort === 'priority' || query.sort === 'post_date' ? 'asc' : 'desc')
+  query.order = get('order') || (['priority', 'post_date', 'rank'].includes(query.sort) ? 'asc' : 'desc')
   if (!['asc', 'desc'].includes(query.order)) errors.push(fieldError('order', 'invalid_value', 'Must be asc or desc.'))
   query.limit = get('limit') ? Number(get('limit')) : PAGE_SIZE
   if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > MAX_PAGE_SIZE) errors.push(fieldError('limit', 'invalid_value', `Must be a whole number from 1 to ${MAX_PAGE_SIZE}.`))
@@ -187,6 +190,9 @@ export function planCreate(body, rows, { newId, today, now, exclude = [] }) {
   // Likely duplicates: an existing idea, or an earlier one in the same batch, with the same title, destination and platform.
   const existing = ideasOf(rows)
   const kept = proposals.filter((proposal) => !exclude.includes(proposal.change_id))
+  // New ideas join the bottom of the backlog, in the order sent.
+  const start = bottomRank(existing.map((row) => row.card))
+  kept.forEach((proposal, i) => { proposal.card.rank = start + i * RANK_STEP })
   for (const proposal of kept) {
     const key = dupKey(proposal.card)
     proposal.duplicates = [

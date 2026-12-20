@@ -442,7 +442,6 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .quick-filters button[aria-pressed="true"] { border-color: var(--charcoal); background: var(--charcoal); color: var(--offwhite); }
 .chip-count { min-width: 22px; padding: 0 6px; border-radius: 999px; background: var(--cloud); color: var(--muted-light); font-size: 12px; line-height: 20px; text-align: center; }
 .quick-filters button[aria-pressed="true"] .chip-count { background: var(--surface); color: var(--offwhite); }
-.idea-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .idea-card { position: relative; display: flex; border: 1px solid var(--border-light); border-radius: 12px; background: var(--white); }
 .idea-card:hover { border-color: var(--charcoal); }
 .idea-open { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 6px; padding: 11px 52px 11px 14px; border: 0; border-radius: 12px; background: transparent; color: var(--charcoal); font: 15px/1.35 var(--font-sans); text-align: left; cursor: pointer; }
@@ -537,7 +536,6 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
   .planner-head { flex-wrap: wrap; gap: 6px 8px; }
   .planner-head h1 { font-size: 24px; }
   .planner-head-actions .button { padding: 0 12px; }
-  .idea-cards { grid-template-columns: 1fr; }
   .idea-topbar { grid-template-columns: auto 1fr auto; margin: -16px -16px 0; padding: 8px 12px; }
   .idea-topbar-title { grid-column: 1 / -1; grid-row: 2; padding: 0 4px 2px; }
   .idea-topbar-title h1 { font-size: 19px; }
@@ -554,3 +552,29 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .has-flag { font-weight: 500; }
 .ref-copy { flex: none; min-height: 32px; padding: 0 8px; border: 1px dashed var(--border-light); border-radius: 6px; background: transparent; color: var(--muted-light); font: 500 12px var(--font-mono); cursor: pointer; }
 .ref-copy:hover { border-color: var(--charcoal); color: var(--charcoal); }
+
+/* ---- Backlog: one ranked column ------------------------------------------------ */
+.backlog { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.backlog .idea-card { align-items: stretch; transition: box-shadow 0.12s ease; }
+.backlog.dragging .idea-card:not(.lifted) { transition: none; }
+.backlog .idea-card.lifted { position: relative; z-index: 3; border-color: var(--charcoal); box-shadow: 0 14px 32px rgba(25, 23, 29, 0.22); }
+.backlog .idea-card.drop-above::before, .backlog .idea-card.drop-below::after { content: ""; position: absolute; left: 8px; right: 8px; height: 3px; border-radius: 3px; background: var(--coral-deep); }
+.backlog .idea-card.drop-above::before { top: -5px; }
+.backlog .idea-card.drop-below::after { bottom: -5px; }
+.drag-handle { display: grid; place-items: center; flex: none; width: 32px; margin: 0; padding: 0; border: 0; border-right: 1px solid var(--border-light); border-radius: 12px 0 0 12px; background: transparent; color: var(--muted-light); cursor: grab; touch-action: none; }
+.drag-handle svg { fill: currentColor; }
+.drag-handle:hover, .drag-handle:focus-visible { background: var(--cloud); color: var(--charcoal); }
+.backlog.dragging, .backlog.dragging * { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.backlog .idea-open { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 6px; align-items: start; padding: 10px 48px 10px 10px; }
+.idea-rank { grid-row: span 2; min-width: 2.2em; padding-top: 1px; color: var(--muted-light); font: 600 14px var(--font-mono); text-align: right; }
+.idea-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.backlog .idea-meta { grid-column: 2; }
+.rank-pill { flex: none; color: var(--muted-light); font: 600 13px var(--font-mono); }
+.sort-note { margin: 0; color: var(--muted-light); font-size: 14px; }
+.sort-note .link-button.strong { min-height: 0; }
+@media (min-width: 980px) {
+  .backlog .idea-open { grid-template-columns: 3em minmax(0, 1fr) minmax(0, auto); align-items: center; padding-block: 8px; }
+  .idea-rank { grid-row: auto; padding-top: 0; }
+  .backlog .idea-meta { grid-column: 3; justify-content: flex-end; max-width: 460px; }
+}
+@media (prefers-reduced-motion: reduce) { .backlog .idea-card { transition: none; } }

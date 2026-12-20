@@ -427,7 +427,7 @@ test('detail: by id or reference, selected fields, and 404 for unknown or SEO ca
   const byRef = await call(`/api/v1/content-ideas/${made.ref}`)
   assert.deepEqual(byId.body, byRef.body)
   const some = (await call(`/api/v1/content-ideas/${made.ref}?fields=caption,script`)).body
-  assert.deepEqual(Object.keys(some).sort(), ['created_at', 'creative', 'id', 'ref', 'updated_at', 'version'])
+  assert.deepEqual(Object.keys(some).sort(), ['created_at', 'creative', 'id', 'rank', 'ref', 'updated_at', 'version'])
   assert.deepEqual(some.creative, { caption: 'Cap', script: 'Script' })
   const missing = await call('/api/v1/content-ideas/IDEA-999')
   assert.equal(missing.status, 404)
@@ -465,4 +465,26 @@ test('errors never leak SQL or internals, and oversized or non-JSON bodies are r
   assert.ok(!/select|insert|postgres|supabase\.co|stack/i.test(text))
   const http = await handle(new Request('http://content.example.com/api/v1/content-ideas'), {}, {})
   assert.equal(http.status, 400)
+})
+
+test('rank: new ideas join the bottom, the API shows the same rank # as the website, and sorts by it', async () => {
+  const { approve, call, site } = await setup()
+  await approve('/api/v1/content-ideas', 'POST', { ideas: [{ title: 'First' }, { title: 'Second' }, { title: 'Third' }] })
+  const byRank = async () => (await call('/api/v1/content-ideas?sort=rank&fields=rank,title')).body.items.map((item) => `${item.rank} ${item.title}`)
+  assert.deepEqual(await byRank(), ['1 First', '2 Second', '3 Third'])
+
+  // Re-ranked on the website: Third moves to the top (only that idea changes).
+  const cards = (await site('/api/planner')).body.cards
+  const third = cards.find((card) => card.title === 'Third')
+  const first = cards.find((card) => card.title === 'First')
+  const moved = await site('/api/planner', { method: 'PUT', body: { save: [{ ...third, rank: first.rank - 1000 }], remove: [] } })
+  assert.equal(moved.status, 200)
+  assert.deepEqual(await byRank(), ['1 Third', '2 First', '3 Second'])
+  assert.equal((await call('/api/v1/content-ideas/' + third.ref + '?fields=title')).body.rank, 1)
+
+  await approve('/api/v1/content-ideas', 'POST', { title: 'Fourth' })
+  assert.equal((await byRank())[3], '4 Fourth')
+  // Rank isn't something the API can set.
+  const refused = await call('/api/v1/content-ideas/' + third.ref, { method: 'PATCH', body: { expected_version: 2, rank: 9 } })
+  assert.equal(refused.body.error.details[0].code, 'protected_field')
 })

@@ -1,22 +1,24 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PILLARS } from '../../shared/plannerFields.mjs'
-import { BLANK_FILTERS, NONE, QUICK_FILTERS, SORTS, activeFilterCount, bankView, nextAction, seriesOf } from '../../shared/ideaBank.mjs'
+import { BLANK_FILTERS, NONE, QUICK_FILTERS, SORTS, activeFilterCount, bankView, bottomRank, nextAction, rankNumbers, seriesOf } from '../../shared/ideaBank.mjs'
 import { PHASES, PLATFORMS, PRIORITIES, PlatformIcon, TYPES, blankIdea, formatDate, labelOf } from './bits.jsx'
 import { MoreMenu } from './controls.jsx'
 
-const PREFS_KEY = 'studio-idea-bank'
+const PREFS_KEY = 'studio-idea-bank-v2' // v2: the backlog (rank) became the default order
 const savedPrefs = () => { try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') } catch { return {} } }
 const SHORT_PLATFORM = { tiktok: 'TikTok', 'ig-reel': 'IG Reel', 'ig-post': 'IG Post', 'yt-short': 'YT Short', 'yt-long': 'YouTube' }
 
 /**
- * The idea bank: quick add, search, a filter menu, quick filters, and one compact card per idea. Tapping a card opens
- * its page. priority/setPriority are shared with the planner's other views, so a priority filter follows you there.
+ * The idea bank: quick add, search, a filter menu, quick filters, and the backlog: one row per idea in your ranked
+ * order, each with its rank # (1 = top). Drag a row by its handle (or use the arrow keys on it) to re-rank; tapping a
+ * row opens the idea. priority/setPriority are shared with the planner's other views, so a priority filter follows.
+ * onMove(visibleIds, id, toIndex) and onMoveEdge(id, 'top' | 'bottom') re-rank an idea.
  */
-export function IdeaBank({ cards, ideas, priority, setPriority, onAdd, onOpen, onDuplicate }) {
+export function IdeaBank({ cards, ideas, priority, setPriority, onAdd, onOpen, onDuplicate, onMove, onMoveEdge }) {
   const prefs = useRef(savedPrefs()).current
   const [query, setQuery] = useState('')
   const [quick, setQuick] = useState('all')
-  const [sort, setSortState] = useState(SORTS[prefs.sort] ? prefs.sort : 'newest')
+  const [sort, setSortState] = useState(SORTS[prefs.sort] ? prefs.sort : 'rank')
   const [menuFilters, setMenuFilters] = useState({ phase: '', platform: '', series: '', pillar: '' })
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [newTitle, setNewTitle] = useState('')
@@ -32,12 +34,14 @@ export function IdeaBank({ cards, ideas, priority, setPriority, onAdd, onOpen, o
   const allSeries = seriesOf(cards)
   const seriesNames = Object.fromEntries(allSeries.map((series) => [series.id, series.title]))
   const { rows, counts } = bankView(ideas, { query, filters, quick, sort, seriesNames })
+  const numbers = rankNumbers(ideas)
+  const canDrag = sort === 'rank'
 
   function add(event) {
     event.preventDefault()
     const title = newTitle.trim()
     if (!title) return
-    onAdd(blankIdea({ title: title.slice(0, 200) }))
+    onAdd(blankIdea({ title: title.slice(0, 200), rank: bottomRank(ideas) })) // new ideas join the bottom of the backlog
     setNewTitle('')
     setAdded(`Added “${title.slice(0, 60)}”`)
     quickRef.current?.focus() // ready for the next one
@@ -92,31 +96,159 @@ export function IdeaBank({ cards, ideas, priority, setPriority, onAdd, onOpen, o
             {(activeCount > 0 || query || quick !== 'all') && <button type="button" className="link-button strong" onClick={() => { clearFilters(); setQuery(''); setQuick('all') }}>Show all ideas</button>}
           </p>
         ) : (
-          <ul className="idea-cards">
-            {rows.map((card) => <IdeaCard key={card.id} card={card} onOpen={onOpen} onDuplicate={onDuplicate} />)}
-          </ul>
+          <>
+            {!canDrag && (
+              <p className="sort-note">
+                Sorted by {SORTS[sort].label.toLowerCase()}. Rank numbers still show your backlog order.{' '}
+                <button type="button" className="link-button strong" onClick={() => setSort('rank')}>Sort by rank to reorder</button>
+              </p>
+            )}
+            <Backlog rows={rows} numbers={numbers} canDrag={canDrag} onOpen={onOpen} onDuplicate={onDuplicate} onMove={onMove} onMoveEdge={onMoveEdge} />
+          </>
         )}
     </div>
   )
 }
 
-function IdeaCard({ card, onOpen, onDuplicate }) {
+/**
+ * The ranked list. Dragging uses pointer events (mouse, pen and touch: plain HTML drag-and-drop doesn't work on
+ * phones), from the handle only, so the page still scrolls normally everywhere else. While dragging, a line shows
+ * where the row will land, and the page scrolls when the pointer nears the top or bottom edge.
+ */
+function Backlog({ rows, numbers, canDrag, onOpen, onDuplicate, onMove, onMoveEdge }) {
+  const listRef = useRef(null)
+  const [drag, setDrag] = useState(null) // { id, from, over, dy }
+  const [said, setSaid] = useState('')
+  const refocus = useRef('')
+  const ids = rows.map((card) => card.id)
+
+  // After a keyboard move, keep focus on the same row's handle.
+  useEffect(() => {
+    if (!refocus.current) return
+    listRef.current?.querySelector(`[data-handle="${CSS.escape(refocus.current)}"]`)?.focus()
+    refocus.current = ''
+  })
+
+  const move = (card, toIndex) => {
+    if (toIndex < 0 || toIndex >= rows.length) return
+    onMove(ids, card.id, toIndex)
+    setSaid(`Moved “${card.title}” to position ${toIndex + 1} in this list.`)
+  }
+
+  function startDrag(event, card, index) {
+    if (!canDrag || event.button > 0) return
+    event.preventDefault()
+    const handle = event.currentTarget
+    handle.setPointerCapture?.(event.pointerId)
+    const startY = event.clientY
+    const startScroll = window.scrollY
+    let pointerY = event.clientY
+    let over = index
+    let frame = 0
+
+    const measure = () => {
+      const items = [...listRef.current.children]
+      over = items.reduce((count, item, i) => {
+        if (i === index) return count
+        const box = item.getBoundingClientRect()
+        return count + (pointerY > box.top + box.height / 2 ? 1 : 0)
+      }, 0)
+      setDrag({ id: card.id, from: index, over, dy: pointerY - startY + (window.scrollY - startScroll) })
+    }
+    const edgeScroll = () => {
+      const edge = 72
+      const speed = pointerY < edge ? -(edge - pointerY) / 4 : pointerY > window.innerHeight - edge ? (pointerY - (window.innerHeight - edge)) / 4 : 0
+      if (speed) { window.scrollBy(0, speed); measure() }
+      frame = requestAnimationFrame(edgeScroll)
+    }
+    const onPointerMove = (moveEvent) => { pointerY = moveEvent.clientY; measure() }
+    const finish = (commit) => {
+      cancelAnimationFrame(frame)
+      handle.removeEventListener('pointermove', onPointerMove)
+      handle.removeEventListener('pointerup', onUp)
+      handle.removeEventListener('pointercancel', onCancel)
+      setDrag(null)
+      if (commit && over !== index) move(card, over)
+    }
+    const onUp = () => finish(true)
+    const onCancel = () => finish(false)
+    handle.addEventListener('pointermove', onPointerMove)
+    handle.addEventListener('pointerup', onUp)
+    handle.addEventListener('pointercancel', onCancel)
+    setDrag({ id: card.id, from: index, over: index, dy: 0 })
+    frame = requestAnimationFrame(edgeScroll)
+  }
+
+  // Where the drop line goes: above the row the dragged one would land in front of, or below the last row.
+  const others = drag ? ids.filter((id) => id !== drag.id) : []
+  const lineAbove = drag && drag.over !== drag.from && drag.over < others.length ? others[drag.over] : ''
+  const lineBelow = drag && drag.over !== drag.from && drag.over >= others.length ? others[others.length - 1] : ''
+
+  return (
+    <>
+      <p className="sr-only" role="status">{said}</p>
+      <ol className={`backlog${drag ? ' dragging' : ''}`} ref={listRef}>
+        {rows.map((card, index) => (
+          <IdeaRow
+            key={card.id}
+            card={card}
+            rank={numbers.get(card.id)}
+            canDrag={canDrag}
+            dragging={drag?.id === card.id ? drag.dy : null}
+            line={lineAbove === card.id ? 'above' : lineBelow === card.id ? 'below' : ''}
+            onHandleDown={(event) => startDrag(event, card, index)}
+            onHandleKey={(event) => {
+              if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+              event.preventDefault()
+              refocus.current = card.id
+              move(card, index + (event.key === 'ArrowUp' ? -1 : 1))
+            }}
+            onOpen={onOpen}
+            menu={[
+              { label: 'Move to top', onSelect: () => { onMoveEdge(card.id, 'top'); setSaid(`Moved “${card.title}” to rank 1.`) } },
+              { label: 'Move to bottom', onSelect: () => { onMoveEdge(card.id, 'bottom'); setSaid(`Moved “${card.title}” to the bottom.`) } },
+              { label: 'Duplicate', onSelect: () => onDuplicate(card) },
+            ]}
+          />
+        ))}
+      </ol>
+    </>
+  )
+}
+
+function IdeaRow({ card, rank, canDrag, dragging, line, onHandleDown, onHandleKey, onOpen, menu }) {
   const next = nextAction(card)
   const types = card.types || []
+  const lifted = dragging !== null
   return (
-    <li className="idea-card">
+    <li className={`idea-card${lifted ? ' lifted' : ''}${line ? ` drop-${line}` : ''}`} style={lifted ? { transform: `translateY(${dragging}px)` } : undefined}>
+      {canDrag && (
+        <button
+          type="button"
+          className="drag-handle"
+          data-handle={card.id}
+          onPointerDown={onHandleDown}
+          onKeyDown={onHandleKey}
+          aria-label={`Reorder “${card.title}”, rank ${rank}. Drag, or use the up and down arrow keys.`}
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="9" cy="6" r="1.6" /><circle cx="15" cy="6" r="1.6" /><circle cx="9" cy="12" r="1.6" /><circle cx="15" cy="12" r="1.6" /><circle cx="9" cy="18" r="1.6" /><circle cx="15" cy="18" r="1.6" /></svg>
+        </button>
+      )}
       <button type="button" className="idea-open" onClick={() => onOpen(card)}>
-        <span className="idea-title">
-          <strong>{card.title}</strong>
-          {card.priority === 'high' && <span className="priority high">High</span>}
-        </span>
-        {(card.ref || card.caption || card.script) && (
-          <span className="idea-sub">
-            {card.ref && <span className="idea-ref">{card.ref}</span>}
-            {card.caption && <span className="has-flag"><span aria-hidden="true">✓</span> Caption</span>}
-            {card.script && <span className="has-flag"><span aria-hidden="true">✓</span> Script</span>}
+        <span className="idea-rank" aria-label={`Rank ${rank}`}>#{rank}</span>
+        <span className="idea-main">
+          <span className="idea-title">
+            <strong>{card.title}</strong>
+            {card.priority === 'high' && <span className="priority high">High</span>}
           </span>
-        )}
+          {(card.ref || card.caption || card.script) && (
+            <span className="idea-sub">
+              {card.ref && <span className="idea-ref">{card.ref}</span>}
+              {card.caption && <span className="has-flag"><span aria-hidden="true">✓</span> Caption</span>}
+              {card.script && <span className="has-flag"><span aria-hidden="true">✓</span> Script</span>}
+            </span>
+          )}
+        </span>
         <span className="idea-meta">
           <span className={`next-step next-${next.id}`}>{next.label}</span>
           {card.platform && <span className="platform-label"><PlatformIcon id={card.platform} />{SHORT_PLATFORM[card.platform]}</span>}
@@ -131,7 +263,7 @@ function IdeaCard({ card, onOpen, onDuplicate }) {
           {card.postDate && <span className="due">Posts {formatDate(card.postDate)}</span>}
         </span>
       </button>
-      <MoreMenu label={`More actions for “${card.title}”`} className="idea-card-menu" items={[{ label: 'Duplicate', onSelect: () => onDuplicate(card) }]} />
+      <MoreMenu label={`More actions for “${card.title}”`} className="idea-card-menu" items={menu} />
     </li>
   )
 }

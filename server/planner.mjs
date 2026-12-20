@@ -60,6 +60,8 @@ export function cleanCards(input) {
         effort: EFFORT_IDS.includes(raw.effort) ? raw.effort : '',
         preferredHook: hooks.includes(preferredHook) ? preferredHook : '',
         shots: cleanShots(raw.shots),
+        // Position in the backlog (lower = higher up). Missing on ideas that haven't been ranked yet.
+        ...(Number.isFinite(raw.rank) && { rank: raw.rank }),
       })
     }
     // SEO to-dos carry what the report said about them, and whether they're done.

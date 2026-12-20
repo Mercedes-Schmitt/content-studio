@@ -32,7 +32,7 @@ export const FIELD = Object.fromEntries(IDEA_FIELDS.map((field) => [field.name, 
 export const GROUPS = ['concept', 'creative', 'production', 'publishing']
 
 // Set by the system, never by a client.
-export const PROTECTED_FIELDS = ['id', 'ref', 'version', 'created_at', 'updated_at', 'kind', 'created', 'updated', 'created_by', 'owner', 'user_id']
+export const PROTECTED_FIELDS = ['id', 'ref', 'rank', 'version', 'created_at', 'updated_at', 'kind', 'created', 'updated', 'created_by', 'owner', 'user_id']
 
 /** An API error: code (machine-readable), message (for people), status, and optional per-field details. */
 export class ApiError extends Error {
@@ -119,13 +119,14 @@ export const dupKey = (card) => `${norm(card.title)}|${norm(card.destination)}|$
 const emptyToNull = (value) => (isBlank(value) ? null : value)
 
 // The fields a list returns (and the ones `fields=` may choose from). id and ref always come back.
-export const SUMMARY_FIELDS = ['title', 'destination', 'series_id', 'platform', 'phase', 'priority', 'content_types', 'content_pillar', 'footage_status',
+export const SUMMARY_FIELDS = ['rank', 'title', 'destination', 'series_id', 'platform', 'phase', 'priority', 'content_types', 'content_pillar', 'footage_status',
   'estimated_effort', 'target_post_date', 'created_at', 'updated_at', 'version', 'has_hooks', 'has_caption', 'has_script', 'has_shot_list']
 
 /** A short version of an idea for lists: empty fields are left out to keep responses small. */
 export function summary(row, fields = SUMMARY_FIELDS) {
   const { card } = row
   const all = {
+    rank: row.position,
     title: card.title,
     destination: card.destination,
     series_id: card.seriesId,
@@ -153,7 +154,7 @@ export function summary(row, fields = SUMMARY_FIELDS) {
 /** The whole idea, grouped the way the idea page shows it. fields: only these (by API name), if given. */
 export function detail(row, seriesNames, fields = null) {
   const { card } = row
-  const out = { id: card.id, ref: row.ref, version: row.version, created_at: row.createdAt, updated_at: row.updatedAt }
+  const out = { id: card.id, ref: row.ref, rank: row.position ?? null, version: row.version, created_at: row.createdAt, updated_at: row.updatedAt }
   for (const group of GROUPS) {
     const part = {}
     for (const field of IDEA_FIELDS.filter((item) => item.group === group)) {

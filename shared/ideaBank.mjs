@@ -25,6 +25,7 @@ export function nextAction(card) {
 }
 
 export const SORTS = {
+  rank: { label: 'Rank (your order)', compare: null }, // the backlog order: see rankOrder below
   newest: { label: 'Newest idea first', compare: (a, b) => (b.ideaDate || '').localeCompare(a.ideaDate || '') || (b.created || '').localeCompare(a.created || '') },
   postDate: { label: 'Post date (soonest first)', compare: (a, b) => (a.postDate || '9999').localeCompare(b.postDate || '9999') },
   priority: { label: 'Priority', compare: (a, b) => (RANK[a.priority] ?? 1) - (RANK[b.priority] ?? 1) || (a.postDate || '9999').localeCompare(b.postDate || '9999') },
@@ -56,10 +57,11 @@ export function matchesSearch(card, query, seriesNames = {}) {
 }
 
 /** The bank's list: search and menu filters first (the quick-filter counts are taken from that), then the quick filter. */
-export function bankView(cards, { query = '', filters = BLANK_FILTERS, quick = 'all', sort = 'newest', seriesNames = {} } = {}) {
+export function bankView(cards, { query = '', filters = BLANK_FILTERS, quick = 'all', sort = 'rank', seriesNames = {} } = {}) {
   const matching = cards.filter((card) => matchesSearch(card, query, seriesNames) && matchesFilters(card, filters))
   const test = QUICK_FILTERS.find((filter) => filter.id === quick)?.test || QUICK_FILTERS[0].test
-  const rows = matching.filter(test).sort((SORTS[sort] || SORTS.newest).compare)
+  const filtered = matching.filter(test)
+  const rows = sort === 'rank' || !SORTS[sort] ? rankOrder(filtered) : filtered.sort(SORTS[sort].compare)
   return { rows, counts: quickCounts(matching) }
 }
 
@@ -137,3 +139,74 @@ export function hasUnsavedChanges(draft, saved) {
 }
 
 export const shotProgress = (shots = []) => ({ done: shots.filter((shot) => shot.done && shot.text.trim()).length, total: shots.filter((shot) => shot.text.trim()).length })
+
+// ---- Rank (the backlog order) ----------------------------------------------------------------------------------
+//
+// Every idea can carry a "rank" number; the backlog shows ideas from the lowest number down, and an idea's rank #
+// (1, 2, 3...) is its position in that order. Moving an idea gives it a number between its new neighbours, so only
+// that one idea changes. Ideas that haven't been ranked yet (older ones) come after the ranked ones, highest
+// priority first, then soonest post date, then newest.
+
+export const RANK_STEP = 1000
+const hasRank = (card) => Number.isFinite(card.rank)
+const unrankedOrder = (a, b) => (RANK[a.priority] ?? 1) - (RANK[b.priority] ?? 1)
+  || (a.postDate || '9999').localeCompare(b.postDate || '9999')
+  || (b.ideaDate || '').localeCompare(a.ideaDate || '') || (b.created || '').localeCompare(a.created || '')
+
+/** Ideas in backlog order. Ties are broken by id, so the order is the same everywhere. */
+export function rankOrder(ideas) {
+  return [...ideas].sort((a, b) => {
+    if (hasRank(a) && hasRank(b)) return a.rank - b.rank || a.id.localeCompare(b.id)
+    if (hasRank(a) !== hasRank(b)) return hasRank(a) ? -1 : 1
+    return unrankedOrder(a, b) || a.id.localeCompare(b.id)
+  })
+}
+
+/** Each idea's rank # (1 = top of the backlog), by id. Counted across every idea, so filtering doesn't change it. */
+export const rankNumbers = (ideas) => new Map(rankOrder(ideas).map((card, index) => [card.id, index + 1]))
+
+/** The rank number for a new idea: after everything else. */
+export const bottomRank = (ideas) => Math.max(0, ...ideas.filter(hasRank).map((card) => card.rank)) + RANK_STEP
+
+/**
+ * Moves one idea in the backlog. visibleIds: the ideas on screen, in order (the list may be filtered); toIndex: where
+ * it was dropped among them. Returns only the ideas whose rank changed: usually just the one moved. If its neighbours
+ * aren't ranked yet, or there's no room left between them, the whole backlog is numbered afresh, once.
+ */
+export function moveIdea(ideas, visibleIds, id, toIndex) {
+  const order = rankOrder(ideas)
+  const moving = order.find((card) => card.id === id)
+  if (!moving) return []
+  const visible = visibleIds.filter((other) => other !== id)
+  const rest = order.filter((card) => card.id !== id)
+  const target = Math.max(0, Math.min(toIndex, visible.length))
+  // Where it lands in the full backlog: just before the idea it was dropped above, or just after the last one shown.
+  let at = rest.length
+  if (target < visible.length) at = rest.findIndex((card) => card.id === visible[target])
+  else if (visible.length) at = rest.findIndex((card) => card.id === visible[visible.length - 1]) + 1
+  const next = [...rest.slice(0, at), moving, ...rest.slice(at)]
+  if (next.every((card, index) => card.id === order[index].id)) return []
+
+  const before = next[at - 1]
+  const after = next[at + 1]
+  const roomy = (!before || hasRank(before)) && (!after || hasRank(after))
+  if (roomy) {
+    const rank = !before && !after ? RANK_STEP
+      : !before ? after.rank - RANK_STEP
+      : !after ? before.rank + RANK_STEP
+      : (before.rank + after.rank) / 2
+    const fits = (!before || rank > before.rank) && (!after || rank < after.rank)
+    const room = !before || !after || after.rank - before.rank > 1e-6
+    if (fits && room) return [{ ...moving, rank }]
+  }
+  // Number everything 1000, 2000, 3000... in the new order, and return the ideas that changed.
+  return next.map((card, index) => ({ card, rank: (index + 1) * RANK_STEP })).filter(({ card, rank }) => card.rank !== rank).map(({ card, rank }) => ({ ...card, rank }))
+}
+
+/** The rank for a copy of an idea: just below the original (or at the bottom if the original isn't ranked). */
+export function rankBelow(ideas, card) {
+  if (!hasRank(card)) return bottomRank(ideas)
+  const order = rankOrder(ideas)
+  const after = order[order.findIndex((other) => other.id === card.id) + 1]
+  return after && hasRank(after) ? (card.rank + after.rank) / 2 : card.rank + RANK_STEP
+}

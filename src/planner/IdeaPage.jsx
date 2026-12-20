@@ -18,7 +18,7 @@ const draftOf = (card) => ({ ...EXTRA_DEFAULTS, ...card, hooks: card.hooks?.leng
  * One idea on its own page, for a new idea and for viewing or changing an existing one. Sections fold away; the title,
  * phase, Back and Save stay at the top. Leaving with unsaved changes asks first.
  */
-export function IdeaPage({ card, isNew, cards, onSave, onDuplicate, onDelete, onBack, seriesNames, seriesActions }) {
+export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDelete, onBack, seriesNames, seriesActions }) {
   const [draft, setDraft] = useState(() => draftOf(card))
   const [saved, setSaved] = useState(() => draftOf(card)) // what's stored, to tell whether anything changed
   const [stored, setStored] = useState(!isNew)
@@ -102,6 +102,7 @@ export function IdeaPage({ card, isNew, cards, onSave, onDuplicate, onDelete, on
         <button type="button" className="back-button" onClick={onBack}><span aria-hidden="true">←</span> Back</button>
         <div className="idea-topbar-title">
           <h1 title={title}>{title}</h1>
+          {rank && <span className="rank-pill" aria-label={`Rank ${rank}`}>#{rank}</span>}
           <span className={`phase-pill phase-${draft.phase}`}>{labelOf(PHASES, draft.phase)}</span>
           {card.ref && <CopyButton text={card.ref} what={`reference ${card.ref}`} label={card.ref} className="ref-copy" />}
         </div>
