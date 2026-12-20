@@ -1,0 +1,276 @@
+// Builds docs/api/openapi.json from the API's own field definitions (server/api/fields.mjs, which take their allowed
+// values and limits from shared/plannerFields.mjs), so the documentation can't drift from what the API accepts.
+//   npm run api:docs          writes the file
+//   npm run api:docs -- --check  fails if the committed file is out of date (run by the tests)
+import { readFileSync, writeFileSync } from 'node:fs'
+import { IDEA_FIELDS, GROUPS, PROTECTED_FIELDS, SUMMARY_FIELDS } from '../server/api/fields.mjs'
+import { LIST_PARAMS, MAX_BATCH, MAX_PAGE_SIZE, PAGE_SIZE } from '../server/api/ideas.mjs'
+import { PREVIEW_MINUTES } from '../server/api/preview.mjs'
+import { MAX_BODY } from '../server/api/handler.mjs'
+
+const OUT = new URL('../docs/api/openapi.json', import.meta.url)
+const ref = (name) => ({ $ref: `#/components/schemas/${name}` })
+const nullable = (schema) => ({ ...schema, type: [schema.type, 'null'], ...(schema.enum && { enum: [...schema.enum, null] }) })
+const json = (schema, description = '') => ({ description, content: { 'application/json': { schema } } })
+
+const SHOT = { type: 'object', additionalProperties: false, required: ['text'], properties: { id: { type: 'string', maxLength: 64 }, text: { type: 'string', maxLength: 300 }, done: { type: 'boolean' } } }
+
+// The value schema for one field, as it is accepted on input.
+function valueSchema(field) {
+  switch (field.type) {
+    case 'string': return { type: 'string', maxLength: field.max }
+    case 'enum': return { type: 'string', enum: field.values }
+    case 'enums': return { type: 'array', items: { type: 'string', enum: field.values }, uniqueItems: true }
+    case 'date': return { type: 'string', format: 'date' }
+    case 'series': return { type: 'string', description: 'A series id from GET /api/v1/content-metadata.' }
+    case 'strings': return { type: 'array', items: { type: 'string', maxLength: field.max }, maxItems: field.maxItems }
+    case 'shots': return { type: 'array', maxItems: field.maxItems, items: { oneOf: [{ type: 'string', maxLength: field.max }, { ...SHOT, properties: { ...SHOT.properties, text: { type: 'string', maxLength: field.max } } }] } }
+    default: throw new Error(field.type)
+  }
+}
+const inputProperties = (clearing) => Object.fromEntries(IDEA_FIELDS.map((field) => {
+  const schema = valueSchema(field)
+  const description = [
+    field.creative && 'Creative content.',
+    field.append && 'Can also be added to with "append".',
+    clearing && field.clearable !== false && 'null clears it.',
+  ].filter(Boolean).join(' ')
+  return [field.name, { ...(clearing && field.clearable !== false ? { oneOf: [schema, { type: 'null' }] } : schema), ...(description && { description }) }]
+}))
+
+// What a full idea returns for each field (empty text comes back as null).
+function outputSchema(field) {
+  if (field.name === 'series_id') return nullable({ type: 'object', additionalProperties: false, required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: ['string', 'null'] } } })
+  if (field.type === 'shots') return { type: 'array', items: { ...SHOT, required: ['id', 'text', 'done'] } }
+  const schema = valueSchema(field)
+  return schema.type === 'array' ? schema : nullable(schema)
+}
+const groupSchema = (group) => {
+  const properties = {}
+  for (const field of IDEA_FIELDS.filter((item) => item.group === group)) {
+    properties[field.name === 'series_id' ? 'series' : field.name] = outputSchema(field)
+    if (field.name === 'shot_list') properties.shot_list_progress = { type: 'object', additionalProperties: false, required: ['done', 'total'], properties: { done: { type: 'integer' }, total: { type: 'integer' } } }
+  }
+  return { type: 'object', additionalProperties: false, properties }
+}
+
+const summaryProperties = () => {
+  const byName = Object.fromEntries(IDEA_FIELDS.map((field) => [field.name, field]))
+  const out = { id: { type: 'string' }, ref: { type: ['string', 'null'], description: 'Permanent human-readable reference, e.g. IDEA-012.' } }
+  for (const name of SUMMARY_FIELDS) {
+    if (byName[name]) out[name] = valueSchema(byName[name])
+    else if (name === 'created_at' || name === 'updated_at') out[name] = { type: 'string', format: 'date-time' }
+    else if (name === 'version') out[name] = { type: ['integer', 'null'] }
+    else out[name] = { type: 'boolean' }
+  }
+  return out
+}
+
+const CONTROL = {
+  mode: { type: 'string', enum: ['preview', 'commit'], default: 'preview', description: 'preview (default) changes nothing; commit applies a previewed, approved request.' },
+  preview_token: { type: 'string', description: 'From the preview. Required to commit.' },
+  user_approved: { type: 'boolean', const: true, description: 'Required to commit. Send it only after the person approved the preview.' },
+  exclude: { type: 'array', items: { type: 'string' }, description: 'change_id values from the preview to leave out when committing.' },
+}
+const idempotencyHeader = (required) => ({ name: 'Idempotency-Key', in: 'header', required: false, description: required ? 'Required when committing. Retrying with the same key and body returns the first result instead of creating again; the same key with a different body is a 409.' : 'Optional when committing: a retry with the same key returns the first result.', schema: { type: 'string', maxLength: 200 } })
+const errors = (...codes) => Object.fromEntries(codes.map((code) => [code, { $ref: `#/components/responses/E${code}` }]))
+
+const LIST_PARAM_DOCS = {
+  q: 'Case-insensitive search across reference, title, destination, series name, inspiration, caption, notes and hooks. Every word must match.',
+  ref: 'Exact reference, e.g. IDEA-012 (any case).',
+  destination: 'Exact destination, ignoring case.',
+  series_id: 'A series id, or "none" for ideas without a series.',
+  platform: 'Comma-separated platform ids, or "none".',
+  phase: 'Comma-separated phase ids.',
+  priority: 'Comma-separated priority ids.',
+  content_type: 'Ideas with any of these comma-separated content types.',
+  content_pillar: 'Comma-separated content pillar ids.',
+  footage_status: 'Comma-separated footage status ids.',
+  estimated_effort: 'Comma-separated effort ids.',
+  post_date_from: 'Target post date on or after (YYYY-MM-DD).',
+  post_date_to: 'Target post date on or before (YYYY-MM-DD).',
+  created_from: 'Created on or after (date or timestamp).',
+  created_to: 'Created on or before.',
+  updated_from: 'Updated on or after (use for incremental sync).',
+  updated_since: 'Same as updated_from.',
+  updated_to: 'Updated on or before.',
+  scheduled: 'true: only phase "scheduled"; false: everything else.',
+  sort: 'created, updated (default), post_date or priority.',
+  order: 'asc or desc (default desc; asc for priority and post_date).',
+  limit: `Page size, 1-${MAX_PAGE_SIZE} (default ${PAGE_SIZE}).`,
+  cursor: 'next_cursor from the previous page (only valid with the same filters and sort).',
+  include_total: 'true to also return the number of matching ideas.',
+  fields: `Comma-separated subset of: ${SUMMARY_FIELDS.join(', ')}. id and ref are always returned.`,
+}
+
+export function buildSpec() {
+  const missing = LIST_PARAMS.filter((name) => !LIST_PARAM_DOCS[name])
+  if (missing.length) throw new Error(`Document these list parameters: ${missing.join(', ')}`)
+  const ideaInput = { type: 'object', additionalProperties: false, required: ['title'], properties: { ...inputProperties(false), allow_duplicate: { type: 'boolean', description: 'Create it even if an idea with the same title, destination and platform exists.' } } }
+  const changeSchema = {
+    type: 'object', additionalProperties: false, required: ['change_id', 'field', 'action'],
+    properties: {
+      change_id: { type: 'string', description: 'Use in "exclude" to leave this change out when committing.' },
+      field: { type: 'string' },
+      action: { type: 'string', enum: ['set', 'replace', 'clear', 'append'] },
+      current: { description: 'The value now.' },
+      proposed: { description: 'The value after the change.' },
+      added: { description: 'What an append adds (items already there are skipped).' },
+      replaces_creative_content: { type: 'boolean', description: 'true when existing creative writing would be replaced: make sure the person has seen it.' },
+      reason: { type: 'string' },
+    },
+  }
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'Content Studio API',
+      version: '1.0.0',
+      description: [
+        'Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).',
+        'Authentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).',
+        `Writes are two steps: send with "mode": "preview" (nothing changes; you get the result and a preview_token valid ${PREVIEW_MINUTES} minutes), show it to the person, and only after they approve send the same request with "mode": "commit", the preview_token and "user_approved": true.`,
+        'A credential or a preview_token is never approval on its own.',
+        'Not supported: deleting ideas, renaming or deleting series, publishing to social media.',
+        `Requests are limited to ${MAX_BODY / 1024} KB and 120 per minute per credential.`,
+        'Optional text fields left empty are omitted from list summaries and null in full ideas.',
+      ].join('\n\n'),
+    },
+    servers: [{ url: 'https://content.actuallyonmymind.com' }, { url: 'http://127.0.0.1:5300', description: 'Local development' }],
+    security: [{ integrationToken: [] }],
+    paths: {
+      '/api/v1/content-ideas': {
+        get: {
+          operationId: 'listContentIdeas', summary: 'List, search and filter content ideas (compact summaries).',
+          parameters: LIST_PARAMS.map((name) => ({ name, in: 'query', required: false, description: LIST_PARAM_DOCS[name], schema: name === 'limit' ? { type: 'integer', minimum: 1, maximum: MAX_PAGE_SIZE, default: PAGE_SIZE } : { type: 'string' } })),
+          responses: { 200: json(ref('IdeaList'), 'One page of ideas.'), ...errors(400, 401, 429, 500, 503) },
+        },
+        post: {
+          operationId: 'createContentIdeas',
+          summary: `Create one idea, or up to ${MAX_BATCH} with { "ideas": [...] }. Preview first, then commit.`,
+          description: 'Only title is required; other fields get the same defaults as Quick add on the website (phase concept, priority medium, no post date). The whole batch is validated first: if any idea is invalid, none are created. Likely duplicates (same title, destination and platform, ignoring case) are listed in the preview and block the commit unless that idea has allow_duplicate: true or is excluded.',
+          parameters: [idempotencyHeader(true)],
+          requestBody: { required: true, content: { 'application/json': { schema: { oneOf: [
+            { ...ideaInput, properties: { ...ideaInput.properties, ...CONTROL } },
+            { type: 'object', additionalProperties: false, required: ['ideas'], properties: { ideas: { type: 'array', minItems: 1, maxItems: MAX_BATCH, items: ideaInput }, ...CONTROL } },
+          ] } } } },
+          responses: {
+            200: json({ oneOf: [ref('CreatePreview'), ref('CreateCommit')] }, 'A preview, or a replayed commit (same Idempotency-Key and body).'),
+            201: json(ref('CreateCommit'), 'Created.'),
+            ...errors(400, 401, 403, 409, 413, 429, 500, 503),
+          },
+        },
+      },
+      '/api/v1/content-ideas/{id}': {
+        parameters: [{ name: 'id', in: 'path', required: true, description: 'The internal id or the reference (IDEA-012).', schema: { type: 'string' } }],
+        get: {
+          operationId: 'getContentIdea', summary: 'Get one idea in full, grouped like the idea page.',
+          parameters: [{ name: 'fields', in: 'query', required: false, description: `Only these fields (comma-separated): ${IDEA_FIELDS.map((f) => f.name).join(', ')}.`, schema: { type: 'string' } }],
+          responses: { 200: json(ref('IdeaDetail')), ...errors(400, 401, 404, 429, 500, 503) },
+        },
+        patch: {
+          operationId: 'updateContentIdea', summary: 'Change some fields of an idea. Preview first, then commit.',
+          description: 'Only the fields sent change. A field sent at the top level replaces the current value (null clears it); "append" adds hooks, notes or shot list items without replacing what is there, and skips anything already present, so retries are safe. expected_version (from GET) is required: if the idea changed since, the update is refused with 409. Changing target_post_date does not mean the post is scheduled on any platform.',
+          parameters: [idempotencyHeader(false)],
+          requestBody: { required: true, content: { 'application/json': { schema: {
+            type: 'object', additionalProperties: false, required: ['expected_version'],
+            properties: {
+              expected_version: { type: 'integer', description: 'The version you last read.' },
+              ...inputProperties(true),
+              append: { type: 'object', additionalProperties: false, properties: Object.fromEntries(IDEA_FIELDS.filter((f) => f.append).map((f) => [f.name, f.name === 'notes' ? { type: 'string', description: 'Added as a new paragraph.' } : valueSchema(f)])) },
+              ...CONTROL,
+            },
+          } } } },
+          responses: { 200: json({ oneOf: [ref('UpdatePreview'), ref('UpdateCommit')] }), ...errors(400, 401, 403, 404, 409, 413, 429, 500, 503) },
+        },
+      },
+      '/api/v1/content-metadata': {
+        get: { operationId: 'getContentMetadata', summary: 'Allowed values, limits, series and destinations used so far.', responses: { 200: json(ref('Metadata')), ...errors(401, 429, 500, 503) } },
+      },
+      '/api/v1/series': {
+        post: {
+          operationId: 'createSeries', summary: 'Create a series (or get the existing one with the same name, ignoring case). Preview first, then commit.',
+          parameters: [idempotencyHeader(true)],
+          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['name'], properties: { name: { type: 'string', maxLength: 80 }, ...CONTROL } } } } },
+          responses: { 200: json({ oneOf: [ref('SeriesPreview'), ref('SeriesCommit')] }), 201: json(ref('SeriesCommit')), ...errors(400, 401, 403, 409, 413, 429, 500, 503) },
+        },
+      },
+    },
+    components: {
+      securitySchemes: { integrationToken: { type: 'http', scheme: 'bearer', description: 'An integration token (csk_...). Read-only tokens can call GET endpoints only.' } },
+      responses: Object.fromEntries([[400, 'Invalid request (details lists each field).'], [401, 'Missing, wrong, expired or revoked credential.'], [403, 'The credential can only read.'], [404, 'No such idea.'], [409, 'Duplicate, version or idempotency conflict.'], [413, 'Request too large.'], [429, 'Too many requests.'], [500, 'Unexpected server error.'], [503, 'Not set up or temporarily unavailable.']]
+        .map(([code, description]) => [`E${code}`, json(ref('Error'), description)])),
+      schemas: {
+        Error: { type: 'object', additionalProperties: false, required: ['error'], properties: { error: { type: 'object', additionalProperties: false, required: ['code', 'message'], properties: {
+          code: { type: 'string' }, message: { type: 'string' },
+          details: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['field', 'code', 'message'], properties: { field: { type: 'string' }, code: { type: 'string' }, message: { type: 'string' } } } },
+        } } } },
+        IdeaSummary: { type: 'object', additionalProperties: false, required: ['id', 'ref'], properties: summaryProperties() },
+        IdeaList: { type: 'object', additionalProperties: false, required: ['items', 'next_cursor'], properties: { items: { type: 'array', items: ref('IdeaSummary') }, next_cursor: { type: ['string', 'null'] }, total: { type: 'integer' } } },
+        IdeaDetail: {
+          type: 'object', additionalProperties: false, required: ['id', 'ref', 'version', 'created_at', 'updated_at'],
+          properties: { id: { type: 'string' }, ref: { type: ['string', 'null'] }, version: { type: 'integer' }, created_at: { type: 'string', format: 'date-time' }, updated_at: { type: 'string', format: 'date-time' }, ...Object.fromEntries(GROUPS.map((group) => [group, groupSchema(group)])) },
+        },
+        Change: changeSchema,
+        CreatePreview: {
+          type: 'object', additionalProperties: false, required: ['mode', 'preview_token', 'expires_at', 'ideas', 'next_step'],
+          properties: {
+            mode: { const: 'preview' }, preview_token: { type: 'string' }, expires_at: { type: 'string', format: 'date-time' }, next_step: { type: 'string' },
+            ideas: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['change_id', 'proposed'], properties: {
+              change_id: { type: 'string' }, proposed: { type: 'object', additionalProperties: false, properties: summaryProperties() },
+              possible_duplicates: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { id: { type: 'string' }, ref: { type: ['string', 'null'] }, title: { type: 'string' }, change_id: { type: 'string' } } } },
+            } } },
+            warnings: { type: 'array', items: { type: 'object', additionalProperties: false, properties: { change_id: { type: 'string' }, code: { type: 'string' }, message: { type: 'string' } } } },
+          },
+        },
+        CreateCommit: {
+          type: 'object', additionalProperties: false, required: ['mode', 'created'],
+          properties: {
+            mode: { const: 'commit' }, replayed: { type: 'boolean' }, excluded: { type: 'array', items: { type: 'string' } },
+            created: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'ref', 'title', 'phase', 'created_at', 'version'], properties: { id: { type: 'string' }, ref: { type: 'string' }, title: { type: 'string' }, phase: { type: 'string' }, created_at: { type: 'string', format: 'date-time' }, version: { type: 'integer' } } } },
+          },
+        },
+        UpdatePreview: {
+          type: 'object', additionalProperties: false, required: ['mode', 'id', 'ref', 'version', 'changes'],
+          properties: {
+            mode: { const: 'preview' }, preview_token: { type: 'string' }, expires_at: { type: 'string', format: 'date-time' }, id: { type: 'string' }, ref: { type: ['string', 'null'] }, version: { type: 'integer' },
+            changes: { type: 'array', items: ref('Change') }, message: { type: 'string' }, next_step: { type: 'string' },
+            skipped: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['field', 'reason'], properties: { field: { type: 'string' }, reason: { type: 'string' }, items: { type: 'array' } } } },
+          },
+        },
+        UpdateCommit: {
+          type: 'object', additionalProperties: false, required: ['mode', 'id', 'ref', 'changed_fields', 'updated_at', 'version'],
+          properties: { mode: { const: 'commit' }, id: { type: 'string' }, ref: { type: ['string', 'null'] }, changed_fields: { type: 'array', items: { type: 'string' } }, updated_at: { type: 'string', format: 'date-time' }, version: { type: 'integer' }, replayed: { type: 'boolean' } },
+        },
+        Metadata: {
+          type: 'object', additionalProperties: false,
+          required: ['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts', 'limits', 'series', 'destinations'],
+          properties: {
+            ...Object.fromEntries(['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts'].map((name) => [name, { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'label'], properties: { id: { type: 'string' }, label: { type: 'string' } } } }])),
+            limits: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { max_length: { type: 'integer' }, max_items: { type: 'integer' } } } },
+            series: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' } } } },
+            destinations: { type: 'array', items: { type: 'string' } },
+          },
+        },
+        SeriesPreview: {
+          type: 'object', additionalProperties: false, required: ['mode'],
+          properties: { mode: { const: 'preview' }, preview_token: { type: 'string' }, expires_at: { type: 'string', format: 'date-time' }, proposed: { type: 'object', additionalProperties: false, properties: { name: { type: 'string' } } }, existing: { type: 'object', additionalProperties: false, properties: { id: { type: 'string' }, name: { type: 'string' } } }, message: { type: 'string' }, next_step: { type: 'string' } },
+        },
+        SeriesCommit: {
+          type: 'object', additionalProperties: false, required: ['mode', 'series'],
+          properties: { mode: { const: 'commit' }, series: { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string' }, name: { type: 'string' } } }, existing: { type: 'boolean' }, replayed: { type: 'boolean' } },
+        },
+      },
+    },
+    'x-protected-fields': PROTECTED_FIELDS,
+  }
+}
+
+const text = `${JSON.stringify(buildSpec(), null, 2)}\n`
+if (process.argv.includes('--check')) {
+  let current = ''
+  try { current = readFileSync(OUT, 'utf8') } catch { /* missing */ }
+  if (current !== text) { console.error('docs/api/openapi.json is out of date: run npm run api:docs'); process.exit(1) }
+} else if (import.meta.url === `file://${process.argv[1]}`) {
+  writeFileSync(OUT, text)
+  console.log('Wrote docs/api/openapi.json')
+}

@@ -1,0 +1,66 @@
+# Content Studio
+
+Mercedes' private web app for planning content for actuallyonmymind.com and mercedesschmitt.com: a dashboard, content
+planner, SEO to-dos, Reddit answers to share, analytics shortcuts and the publish log.
+
+It runs on Cloudflare at **content.actuallyonmymind.com**: the built page is served as static files and one small Worker
+handles `/api/*`. Nothing depends on a particular computer. It isn't part of either website and isn't deployed with them.
+It sits outside `apps/` and `packages/`, so it isn't an npm workspace, the root tests don't run it, and the Publish log
+doesn't count its changes as site changes.
+
+```
+cd studio
+npm install
+npm run dev        # http://127.0.0.1:5300 (page + API together)
+npm test           # fast unit tests
+npm run test:integration  # API + website against an in-memory Postgres with the real SQL
+npm run check      # all tests, OpenAPI freshness check and build (what CI runs)
+npm run deploy     # refresh the stories snapshot, build, and deploy to Cloudflare
+```
+
+Everything in `server/` runs in the Worker (and in the Vite dev server through `server/devAdapter.mjs`), so restart
+`npm run dev` after changing it; the page hot-reloads.
+
+## Who can use it
+
+Sign in with your Quest email and password. Only accounts listed in the `studio_admins` table get in, and the server
+checks that on every request (`server/auth.mjs`), not just the page. Every database call then uses the signed-in
+admin's own token, so Supabase's row-level security applies as well.
+
+## Setup (once)
+
+1. `.env` (never committed; see `.env.example`): `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, the same two values
+   Quest uses. The deploy passes them to the Worker, so they aren't in git.
+2. In the Supabase SQL editor run `supabase/studio.sql` (tables and rules; then add yourself as admin with the insert at
+   the bottom), `supabase/studio-hosting.sql` (the publish log; its last lines set the deploy secret) and
+   `supabase/studio-api.sql` (idea references, versions and the external API).
+3. Put the same deploy secret in `.env` as `STUDIO_LOG_SECRET`. The site deploys use it to add a Publish log entry.
+4. Optional, for SEO reports: create a fine-grained GitHub token with read-only **Contents** access to the site repo, then
+   `npx wrangler secret put GITHUB_TOKEN`. Without it the SEO page just stops picking up new daily reports.
+5. `npm run deploy`. The first deploy attaches content.actuallyonmymind.com (Cloudflare creates the DNS record).
+
+## Where things live
+
+- **Planner cards** (content ideas and SEO to-dos): Supabase `studio_cards`. A card's hidden `kind` (`content` or `seo`, list
+  in `shared/plannerFields.mjs`) decides which page shows it. Supabase's free plan has no automatic backups.
+- **Publish log**: Supabase `studio_publish_log`, appended by `scripts/log-publish.mjs` (repo root) at the end of
+  `npm run deploy:blog` / `deploy:pro`. Deploy with `-- --note "what went out"`.
+- **SEO reports**: the daily run pushes `report.json` and `indexing.json` to a branch of the site repo; the Worker reads them
+  from GitHub (cached ten minutes) and merges new ones into the SEO to-dos (`server/seo.mjs`).
+- **Share** (Reddit): this week's picks come from `server/generated/stories.json`, a snapshot of the published stories'
+  Quick answers (`npm run stories`; deploy refreshes it, so redeploy after publishing a story). What you've answered is
+  in `studio_kv`. Reddit blocks unauthenticated searching, so it builds search links instead. No article links.
+
+## External API (ChatGPT and other apps)
+
+`/api/v1/*` lets an outside app read ideas and, after you approve a preview, create and update them. It uses its own
+tokens, not your login. How to set it up, create tokens and use it: `docs/api/README.md`; the full specification:
+`docs/api/openapi.json`. Code: `server/api/`.
+
+## Code map
+
+- `server/router.mjs`: the API as `Request -> Response`. `server/worker.mjs`: the Worker entry. `wrangler.jsonc`: hosting.
+- `server/auth.mjs`: sign-in and admin check. `server/cardStore.mjs`: cards (saves only what changed, with version checks). `server/kv.mjs`: small state.
+- `server/api/`: the external API. `server/testing/`: test-only helpers (in-memory Supabase, schema check).
+- `src/pages/`: one file per section. `src/Gate.jsx` and `src/auth.js`: the sign-in screen.
+- Fonts and colors come from the brand guide in `docs/brand/`.

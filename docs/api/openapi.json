@@ -1,0 +1,2746 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Content Studio API",
+    "version": "1.0.0",
+    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas."
+  },
+  "servers": [
+    {
+      "url": "https://content.actuallyonmymind.com"
+    },
+    {
+      "url": "http://127.0.0.1:5300",
+      "description": "Local development"
+    }
+  ],
+  "security": [
+    {
+      "integrationToken": []
+    }
+  ],
+  "paths": {
+    "/api/v1/content-ideas": {
+      "get": {
+        "operationId": "listContentIdeas",
+        "summary": "List, search and filter content ideas (compact summaries).",
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated platform ids, or \"none\".",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "phase",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated phase ids.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated priority ids.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "content_type",
+            "in": "query",
+            "required": false,
+            "description": "Ideas with any of these comma-separated content types.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "content_pillar",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated content pillar ids.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "footage_status",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated footage status ids.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "estimated_effort",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated effort ids.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "post_date_from",
+            "in": "query",
+            "required": false,
+            "description": "Target post date on or after (YYYY-MM-DD).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "post_date_to",
+            "in": "query",
+            "required": false,
+            "description": "Target post date on or before (YYYY-MM-DD).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "created_from",
+            "in": "query",
+            "required": false,
+            "description": "Created on or after (date or timestamp).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "created_to",
+            "in": "query",
+            "required": false,
+            "description": "Created on or before.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "updated_from",
+            "in": "query",
+            "required": false,
+            "description": "Updated on or after (use for incremental sync).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "updated_to",
+            "in": "query",
+            "required": false,
+            "description": "Updated on or before.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "description": "Case-insensitive search across reference, title, destination, series name, inspiration, caption, notes and hooks. Every word must match.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "required": false,
+            "description": "Exact reference, e.g. IDEA-012 (any case).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "destination",
+            "in": "query",
+            "required": false,
+            "description": "Exact destination, ignoring case.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "series_id",
+            "in": "query",
+            "required": false,
+            "description": "A series id, or \"none\" for ideas without a series.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "scheduled",
+            "in": "query",
+            "required": false,
+            "description": "true: only phase \"scheduled\"; false: everything else.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "created, updated (default), post_date or priority.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "description": "asc or desc (default desc; asc for priority and post_date).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1-100 (default 20).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "next_cursor from the previous page (only valid with the same filters and sort).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_total",
+            "in": "query",
+            "required": false,
+            "description": "true to also return the number of matching ideas.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated subset of: title, destination, series_id, platform, phase, priority, content_types, content_pillar, footage_status, estimated_effort, target_post_date, created_at, updated_at, version, has_hooks, has_caption, has_script, has_shot_list. id and ref are always returned.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "updated_since",
+            "in": "query",
+            "required": false,
+            "description": "Same as updated_from.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of ideas.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createContentIdeas",
+        "summary": "Create one idea, or up to 20 with { \"ideas\": [...] }. Preview first, then commit.",
+        "description": "Only title is required; other fields get the same defaults as Quick add on the website (phase concept, priority medium, no post date). The whole batch is validated first: if any idea is invalid, none are created. Likely duplicates (same title, destination and platform, ignoring case) are listed in the preview and block the commit unless that idea has allow_duplicate: true or is excluded.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Required when committing. Retrying with the same key and body returns the first result instead of creating again; the same key with a different body is a 409.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "title"
+                    ],
+                    "properties": {
+                      "title": {
+                        "type": "string",
+                        "maxLength": 200
+                      },
+                      "inspiration": {
+                        "type": "string",
+                        "maxLength": 2000,
+                        "description": "Creative content."
+                      },
+                      "destination": {
+                        "type": "string",
+                        "maxLength": 100
+                      },
+                      "series_id": {
+                        "type": "string",
+                        "description": "A series id from GET /api/v1/content-metadata."
+                      },
+                      "content_pillar": {
+                        "type": "string",
+                        "enum": [
+                          "educational",
+                          "inspirational",
+                          "storytelling",
+                          "humor",
+                          "practical",
+                          "lifestyle"
+                        ]
+                      },
+                      "estimated_effort": {
+                        "type": "string",
+                        "enum": [
+                          "low",
+                          "medium",
+                          "high"
+                        ]
+                      },
+                      "hooks": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "maxItems": 10,
+                        "description": "Creative content. Can also be added to with \"append\"."
+                      },
+                      "preferred_hook": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "caption": {
+                        "type": "string",
+                        "maxLength": 5000,
+                        "description": "Creative content."
+                      },
+                      "script": {
+                        "type": "string",
+                        "maxLength": 50000,
+                        "description": "Creative content."
+                      },
+                      "music": {
+                        "type": "string",
+                        "maxLength": 300,
+                        "description": "Creative content."
+                      },
+                      "content_types": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "photo",
+                            "voiceover",
+                            "music-edit",
+                            "ugc",
+                            "effortless",
+                            "trial-reel",
+                            "sponsored"
+                          ]
+                        },
+                        "uniqueItems": true
+                      },
+                      "footage_status": {
+                        "type": "string",
+                        "enum": [
+                          "not-filmed",
+                          "partial",
+                          "filmed",
+                          "not-required"
+                        ]
+                      },
+                      "shot_list": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 300
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "text"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "maxLength": 64
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "maxLength": 300
+                                },
+                                "done": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        "description": "Creative content. Can also be added to with \"append\"."
+                      },
+                      "notes": {
+                        "type": "string",
+                        "maxLength": 5000,
+                        "description": "Creative content. Can also be added to with \"append\"."
+                      },
+                      "platform": {
+                        "type": "string",
+                        "enum": [
+                          "tiktok",
+                          "ig-reel",
+                          "ig-post",
+                          "yt-short",
+                          "yt-long"
+                        ]
+                      },
+                      "phase": {
+                        "type": "string",
+                        "enum": [
+                          "concept",
+                          "script",
+                          "production",
+                          "scheduled"
+                        ]
+                      },
+                      "priority": {
+                        "type": "string",
+                        "enum": [
+                          "high",
+                          "medium",
+                          "low"
+                        ]
+                      },
+                      "target_post_date": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "idea_date": {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      "allow_duplicate": {
+                        "type": "boolean",
+                        "description": "Create it even if an idea with the same title, destination and platform exists."
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "preview",
+                          "commit"
+                        ],
+                        "default": "preview",
+                        "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                      },
+                      "preview_token": {
+                        "type": "string",
+                        "description": "From the preview. Required to commit."
+                      },
+                      "user_approved": {
+                        "type": "boolean",
+                        "const": true,
+                        "description": "Required to commit. Send it only after the person approved the preview."
+                      },
+                      "exclude": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "change_id values from the preview to leave out when committing."
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "ideas"
+                    ],
+                    "properties": {
+                      "ideas": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 20,
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "title"
+                          ],
+                          "properties": {
+                            "title": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "inspiration": {
+                              "type": "string",
+                              "maxLength": 2000,
+                              "description": "Creative content."
+                            },
+                            "destination": {
+                              "type": "string",
+                              "maxLength": 100
+                            },
+                            "series_id": {
+                              "type": "string",
+                              "description": "A series id from GET /api/v1/content-metadata."
+                            },
+                            "content_pillar": {
+                              "type": "string",
+                              "enum": [
+                                "educational",
+                                "inspirational",
+                                "storytelling",
+                                "humor",
+                                "practical",
+                                "lifestyle"
+                              ]
+                            },
+                            "estimated_effort": {
+                              "type": "string",
+                              "enum": [
+                                "low",
+                                "medium",
+                                "high"
+                              ]
+                            },
+                            "hooks": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "maxLength": 500
+                              },
+                              "maxItems": 10,
+                              "description": "Creative content. Can also be added to with \"append\"."
+                            },
+                            "preferred_hook": {
+                              "type": "string",
+                              "maxLength": 500
+                            },
+                            "caption": {
+                              "type": "string",
+                              "maxLength": 5000,
+                              "description": "Creative content."
+                            },
+                            "script": {
+                              "type": "string",
+                              "maxLength": 50000,
+                              "description": "Creative content."
+                            },
+                            "music": {
+                              "type": "string",
+                              "maxLength": 300,
+                              "description": "Creative content."
+                            },
+                            "content_types": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "photo",
+                                  "voiceover",
+                                  "music-edit",
+                                  "ugc",
+                                  "effortless",
+                                  "trial-reel",
+                                  "sponsored"
+                                ]
+                              },
+                              "uniqueItems": true
+                            },
+                            "footage_status": {
+                              "type": "string",
+                              "enum": [
+                                "not-filmed",
+                                "partial",
+                                "filmed",
+                                "not-required"
+                              ]
+                            },
+                            "shot_list": {
+                              "type": "array",
+                              "maxItems": 100,
+                              "items": {
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "maxLength": 300
+                                  },
+                                  {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "text"
+                                    ],
+                                    "properties": {
+                                      "id": {
+                                        "type": "string",
+                                        "maxLength": 64
+                                      },
+                                      "text": {
+                                        "type": "string",
+                                        "maxLength": 300
+                                      },
+                                      "done": {
+                                        "type": "boolean"
+                                      }
+                                    }
+                                  }
+                                ]
+                              },
+                              "description": "Creative content. Can also be added to with \"append\"."
+                            },
+                            "notes": {
+                              "type": "string",
+                              "maxLength": 5000,
+                              "description": "Creative content. Can also be added to with \"append\"."
+                            },
+                            "platform": {
+                              "type": "string",
+                              "enum": [
+                                "tiktok",
+                                "ig-reel",
+                                "ig-post",
+                                "yt-short",
+                                "yt-long"
+                              ]
+                            },
+                            "phase": {
+                              "type": "string",
+                              "enum": [
+                                "concept",
+                                "script",
+                                "production",
+                                "scheduled"
+                              ]
+                            },
+                            "priority": {
+                              "type": "string",
+                              "enum": [
+                                "high",
+                                "medium",
+                                "low"
+                              ]
+                            },
+                            "target_post_date": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "idea_date": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "allow_duplicate": {
+                              "type": "boolean",
+                              "description": "Create it even if an idea with the same title, destination and platform exists."
+                            }
+                          }
+                        }
+                      },
+                      "mode": {
+                        "type": "string",
+                        "enum": [
+                          "preview",
+                          "commit"
+                        ],
+                        "default": "preview",
+                        "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                      },
+                      "preview_token": {
+                        "type": "string",
+                        "description": "From the preview. Required to commit."
+                      },
+                      "user_approved": {
+                        "type": "boolean",
+                        "const": true,
+                        "description": "Required to commit. Send it only after the person approved the preview."
+                      },
+                      "exclude": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "change_id values from the preview to leave out when committing."
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A preview, or a replayed commit (same Idempotency-Key and body).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/CreatePreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CreateCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateCommit"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/api/v1/content-ideas/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The internal id or the reference (IDEA-012).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getContentIdea",
+        "summary": "Get one idea in full, grouped like the idea page.",
+        "parameters": [
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "description": "Only these fields (comma-separated): title, inspiration, destination, series_id, content_pillar, estimated_effort, hooks, preferred_hook, caption, script, music, content_types, footage_status, shot_list, notes, platform, phase, priority, target_post_date, idea_date.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateContentIdea",
+        "summary": "Change some fields of an idea. Preview first, then commit.",
+        "description": "Only the fields sent change. A field sent at the top level replaces the current value (null clears it); \"append\" adds hooks, notes or shot list items without replacing what is there, and skips anything already present, so retries are safe. expected_version (from GET) is required: if the idea changed since, the update is refused with 409. Changing target_post_date does not mean the post is scheduled on any platform.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Optional when committing: a retry with the same key returns the first result.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "expected_version"
+                ],
+                "properties": {
+                  "expected_version": {
+                    "type": "integer",
+                    "description": "The version you last read."
+                  },
+                  "title": {
+                    "type": "string",
+                    "maxLength": 200
+                  },
+                  "inspiration": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 2000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Creative content. null clears it."
+                  },
+                  "destination": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 100
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null clears it."
+                  },
+                  "series_id": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "description": "A series id from GET /api/v1/content-metadata."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null clears it."
+                  },
+                  "content_pillar": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "educational",
+                          "inspirational",
+                          "storytelling",
+                          "humor",
+                          "practical",
+                          "lifestyle"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null clears it."
+                  },
+                  "estimated_effort": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "low",
+                          "medium",
+                          "high"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null clears it."
+                  },
+                  "hooks": {
+                    "oneOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "maxItems": 10
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Creative content. Can also be added to with \"append\". null clears it."
+                  },
+                  "preferred_hook": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null clears it."
+                  },
+                  "caption": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 5000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Creative content. null clears it."
+                  },
+                  "script": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 50000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Creative content. null clears it."
+                  },
+                  "music": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 300
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Creative content. null clears it."
+                  },
+                  "content_types": {
+                    "oneOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "photo",
+                            "voiceover",
+                            "music-edit",
+                            "ugc",
+                            "effortless",
+                            "trial-reel",
+                            "sponsored"
+                          ]
+                        },
+                        "uniqueItems": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null clears it."
+                  },
+                  "footage_status": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "not-filmed",
+                          "partial",
+                          "filmed",
+                          "not-required"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null clears it."
+                  },
+                  "shot_list": {
+                    "oneOf": [
+                      {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 300
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "text"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "maxLength": 64
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "maxLength": 300
+                                },
+                                "done": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Creative content. Can also be added to with \"append\". null clears it."
+                  },
+                  "notes": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 5000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Creative content. Can also be added to with \"append\". null clears it."
+                  },
+                  "platform": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "tiktok",
+                          "ig-reel",
+                          "ig-post",
+                          "yt-short",
+                          "yt-long"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null clears it."
+                  },
+                  "phase": {
+                    "type": "string",
+                    "enum": [
+                      "concept",
+                      "script",
+                      "production",
+                      "scheduled"
+                    ]
+                  },
+                  "priority": {
+                    "type": "string",
+                    "enum": [
+                      "high",
+                      "medium",
+                      "low"
+                    ]
+                  },
+                  "target_post_date": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null clears it."
+                  },
+                  "idea_date": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null clears it."
+                  },
+                  "append": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "hooks": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "maxItems": 10
+                      },
+                      "shot_list": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "maxLength": 300
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "text"
+                              ],
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "maxLength": 64
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "maxLength": 300
+                                },
+                                "done": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      "notes": {
+                        "type": "string",
+                        "description": "Added as a new paragraph."
+                      }
+                    }
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "commit"
+                    ],
+                    "default": "preview",
+                    "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                  },
+                  "preview_token": {
+                    "type": "string",
+                    "description": "From the preview. Required to commit."
+                  },
+                  "user_approved": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "Required to commit. Send it only after the person approved the preview."
+                  },
+                  "exclude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "change_id values from the preview to leave out when committing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/UpdatePreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UpdateCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/api/v1/content-metadata": {
+      "get": {
+        "operationId": "getContentMetadata",
+        "summary": "Allowed values, limits, series and destinations used so far.",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Metadata"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/api/v1/series": {
+      "post": {
+        "operationId": "createSeries",
+        "summary": "Create a series (or get the existing one with the same name, ignoring case). Preview first, then commit.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Required when committing. Retrying with the same key and body returns the first result instead of creating again; the same key with a different body is a 409.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "commit"
+                    ],
+                    "default": "preview",
+                    "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                  },
+                  "preview_token": {
+                    "type": "string",
+                    "description": "From the preview. Required to commit."
+                  },
+                  "user_approved": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "Required to commit. Send it only after the person approved the preview."
+                  },
+                  "exclude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "change_id values from the preview to leave out when committing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SeriesPreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SeriesCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesCommit"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "integrationToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An integration token (csk_...). Read-only tokens can call GET endpoints only."
+      }
+    },
+    "responses": {
+      "E400": {
+        "description": "Invalid request (details lists each field).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E401": {
+        "description": "Missing, wrong, expired or revoked credential.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E403": {
+        "description": "The credential can only read.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E404": {
+        "description": "No such idea.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E409": {
+        "description": "Duplicate, version or idempotency conflict.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E413": {
+        "description": "Request too large.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E429": {
+        "description": "Too many requests.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E500": {
+        "description": "Unexpected server error.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E503": {
+        "description": "Not set up or temporarily unavailable.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "field",
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "IdeaSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "ref"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Permanent human-readable reference, e.g. IDEA-012."
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "destination": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "series_id": {
+            "type": "string",
+            "description": "A series id from GET /api/v1/content-metadata."
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "tiktok",
+              "ig-reel",
+              "ig-post",
+              "yt-short",
+              "yt-long"
+            ]
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "concept",
+              "script",
+              "production",
+              "scheduled"
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "content_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "photo",
+                "voiceover",
+                "music-edit",
+                "ugc",
+                "effortless",
+                "trial-reel",
+                "sponsored"
+              ]
+            },
+            "uniqueItems": true
+          },
+          "content_pillar": {
+            "type": "string",
+            "enum": [
+              "educational",
+              "inspirational",
+              "storytelling",
+              "humor",
+              "practical",
+              "lifestyle"
+            ]
+          },
+          "footage_status": {
+            "type": "string",
+            "enum": [
+              "not-filmed",
+              "partial",
+              "filmed",
+              "not-required"
+            ]
+          },
+          "estimated_effort": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ]
+          },
+          "target_post_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "has_hooks": {
+            "type": "boolean"
+          },
+          "has_caption": {
+            "type": "boolean"
+          },
+          "has_script": {
+            "type": "boolean"
+          },
+          "has_shot_list": {
+            "type": "boolean"
+          }
+        }
+      },
+      "IdeaList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdeaSummary"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "IdeaDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "ref",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "concept": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 200
+              },
+              "inspiration": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 2000
+              },
+              "destination": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 100
+              },
+              "series": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              "content_pillar": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "educational",
+                  "inspirational",
+                  "storytelling",
+                  "humor",
+                  "practical",
+                  "lifestyle",
+                  null
+                ]
+              },
+              "estimated_effort": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  null
+                ]
+              }
+            }
+          },
+          "creative": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "hooks": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 500
+                },
+                "maxItems": 10
+              },
+              "preferred_hook": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 500
+              },
+              "caption": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 5000
+              },
+              "script": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 50000
+              },
+              "music": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 300
+              }
+            }
+          },
+          "production": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "content_types": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "photo",
+                    "voiceover",
+                    "music-edit",
+                    "ugc",
+                    "effortless",
+                    "trial-reel",
+                    "sponsored"
+                  ]
+                },
+                "uniqueItems": true
+              },
+              "footage_status": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "not-filmed",
+                  "partial",
+                  "filmed",
+                  "not-required",
+                  null
+                ]
+              },
+              "shot_list": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "text",
+                    "done"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxLength": 300
+                    },
+                    "done": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "shot_list_progress": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "done",
+                  "total"
+                ],
+                "properties": {
+                  "done": {
+                    "type": "integer"
+                  },
+                  "total": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "notes": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 5000
+              }
+            }
+          },
+          "publishing": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "platform": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "tiktok",
+                  "ig-reel",
+                  "ig-post",
+                  "yt-short",
+                  "yt-long",
+                  null
+                ]
+              },
+              "phase": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "concept",
+                  "script",
+                  "production",
+                  "scheduled",
+                  null
+                ]
+              },
+              "priority": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "high",
+                  "medium",
+                  "low",
+                  null
+                ]
+              },
+              "target_post_date": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              },
+              "idea_date": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date"
+              }
+            }
+          }
+        }
+      },
+      "Change": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "change_id",
+          "field",
+          "action"
+        ],
+        "properties": {
+          "change_id": {
+            "type": "string",
+            "description": "Use in \"exclude\" to leave this change out when committing."
+          },
+          "field": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "set",
+              "replace",
+              "clear",
+              "append"
+            ]
+          },
+          "current": {
+            "description": "The value now."
+          },
+          "proposed": {
+            "description": "The value after the change."
+          },
+          "added": {
+            "description": "What an append adds (items already there are skipped)."
+          },
+          "replaces_creative_content": {
+            "type": "boolean",
+            "description": "true when existing creative writing would be replaced: make sure the person has seen it."
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "CreatePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "preview_token",
+          "expires_at",
+          "ideas",
+          "next_step"
+        ],
+        "properties": {
+          "mode": {
+            "const": "preview"
+          },
+          "preview_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "next_step": {
+            "type": "string"
+          },
+          "ideas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "change_id",
+                "proposed"
+              ],
+              "properties": {
+                "change_id": {
+                  "type": "string"
+                },
+                "proposed": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "ref": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Permanent human-readable reference, e.g. IDEA-012."
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    "destination": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "series_id": {
+                      "type": "string",
+                      "description": "A series id from GET /api/v1/content-metadata."
+                    },
+                    "platform": {
+                      "type": "string",
+                      "enum": [
+                        "tiktok",
+                        "ig-reel",
+                        "ig-post",
+                        "yt-short",
+                        "yt-long"
+                      ]
+                    },
+                    "phase": {
+                      "type": "string",
+                      "enum": [
+                        "concept",
+                        "script",
+                        "production",
+                        "scheduled"
+                      ]
+                    },
+                    "priority": {
+                      "type": "string",
+                      "enum": [
+                        "high",
+                        "medium",
+                        "low"
+                      ]
+                    },
+                    "content_types": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "photo",
+                          "voiceover",
+                          "music-edit",
+                          "ugc",
+                          "effortless",
+                          "trial-reel",
+                          "sponsored"
+                        ]
+                      },
+                      "uniqueItems": true
+                    },
+                    "content_pillar": {
+                      "type": "string",
+                      "enum": [
+                        "educational",
+                        "inspirational",
+                        "storytelling",
+                        "humor",
+                        "practical",
+                        "lifestyle"
+                      ]
+                    },
+                    "footage_status": {
+                      "type": "string",
+                      "enum": [
+                        "not-filmed",
+                        "partial",
+                        "filmed",
+                        "not-required"
+                      ]
+                    },
+                    "estimated_effort": {
+                      "type": "string",
+                      "enum": [
+                        "low",
+                        "medium",
+                        "high"
+                      ]
+                    },
+                    "target_post_date": {
+                      "type": "string",
+                      "format": "date"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "version": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "has_hooks": {
+                      "type": "boolean"
+                    },
+                    "has_caption": {
+                      "type": "boolean"
+                    },
+                    "has_script": {
+                      "type": "boolean"
+                    },
+                    "has_shot_list": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "possible_duplicates": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "ref": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "change_id": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "change_id": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CreateCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "created"
+        ],
+        "properties": {
+          "mode": {
+            "const": "commit"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "excluded": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "created": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "ref",
+                "title",
+                "phase",
+                "created_at",
+                "version"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "phase": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "version": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
+      },
+      "UpdatePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "id",
+          "ref",
+          "version",
+          "changes"
+        ],
+        "properties": {
+          "mode": {
+            "const": "preview"
+          },
+          "preview_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            }
+          },
+          "message": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "field",
+                "reason"
+              ],
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array"
+                }
+              }
+            }
+          }
+        }
+      },
+      "UpdateCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "id",
+          "ref",
+          "changed_fields",
+          "updated_at",
+          "version"
+        ],
+        "properties": {
+          "mode": {
+            "const": "commit"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "changed_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Metadata": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platforms",
+          "phases",
+          "priorities",
+          "content_types",
+          "content_pillars",
+          "footage_statuses",
+          "estimated_efforts",
+          "limits",
+          "series",
+          "destinations"
+        ],
+        "properties": {
+          "platforms": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "phases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "priorities": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "content_types": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "content_pillars": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "footage_statuses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "estimated_efforts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "limits": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "max_length": {
+                  "type": "integer"
+                },
+                "max_items": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "destinations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SeriesPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "const": "preview"
+          },
+          "preview_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "proposed": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "existing": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "message": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string"
+          }
+        }
+      },
+      "SeriesCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "series"
+        ],
+        "properties": {
+          "mode": {
+            "const": "commit"
+          },
+          "series": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "existing": {
+            "type": "boolean"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  },
+  "x-protected-fields": [
+    "id",
+    "ref",
+    "version",
+    "created_at",
+    "updated_at",
+    "kind",
+    "created",
+    "updated",
+    "created_by",
+    "owner",
+    "user_id"
+  ]
+}

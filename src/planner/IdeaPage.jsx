@@ -1,0 +1,246 @@
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { EFFORTS, FOOTAGE, PILLARS } from '../../shared/plannerFields.mjs'
+import { EXTRA_DEFAULTS, destinationsOf, finishedIdea, hasUnsavedChanges, shotProgress } from '../../shared/ideaBank.mjs'
+import { setLeaveGuard } from '../leaveGuard.js'
+import { PHASES, PLATFORMS, PRIORITIES, TYPES, PlatformIcon, labelOf } from './bits.jsx'
+import { CopyButton, MoreMenu, ShotList } from './controls.jsx'
+import { SeriesPicker } from './SeriesPicker.jsx'
+
+const LEAVE_WARNING = 'You have changes that aren’t saved. Leave without saving?'
+const SECTIONS_KEY = 'studio-idea-sections'
+const DEFAULT_OPEN = { concept: true, creative: false, production: false, publishing: true }
+const savedSections = () => { try { return { ...DEFAULT_OPEN, ...JSON.parse(localStorage.getItem(SECTIONS_KEY) || '{}') } } catch { return DEFAULT_OPEN } }
+
+const draftOf = (card) => ({ ...EXTRA_DEFAULTS, ...card, hooks: card.hooks?.length ? card.hooks : [''], shots: card.shots || [], types: card.types || [] })
+
+/**
+ * One idea on its own page, for a new idea and for viewing or changing an existing one. Sections fold away; the title,
+ * phase, Back and Save stay at the top. Leaving with unsaved changes asks first.
+ */
+export function IdeaPage({ card, isNew, cards, onSave, onDuplicate, onDelete, onBack, seriesNames, seriesActions }) {
+  const [draft, setDraft] = useState(() => draftOf(card))
+  const [saved, setSaved] = useState(() => draftOf(card)) // what's stored, to tell whether anything changed
+  const [stored, setStored] = useState(!isNew)
+  const [note, setNote] = useState('')
+  const [problem, setProblem] = useState('')
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [open, setOpenState] = useState(savedSections)
+  const dirty = hasUnsavedChanges(draft, saved)
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+  const titleRef = useRef(null)
+
+  // Ask before leaving with unsaved changes: in the studio (menu, Back, browser back) and when closing the tab.
+  useEffect(() => setLeaveGuard(() => !dirtyRef.current || window.confirm(LEAVE_WARNING)), [])
+  useEffect(() => {
+    if (!dirty) return undefined
+    const warn = (event) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+  useEffect(() => { window.scrollTo(0, 0); if (isNew) titleRef.current?.focus() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const setOpen = (id, value) => setOpenState((current) => {
+    if (current[id] === value) return current
+    const next = { ...current, [id]: value }
+    try { localStorage.setItem(SECTIONS_KEY, JSON.stringify(next)) } catch { /* fine without */ }
+    return next
+  })
+  const change = (fields) => { setDraft((current) => ({ ...current, ...fields })); setNote(''); setProblem('') }
+  const set = (field) => (event) => change({ [field]: event.target.value })
+  const toggleType = (type) => change({ types: draft.types.includes(type) ? draft.types.filter((t) => t !== type) : [...draft.types, type] })
+  // Editing the preferred hook keeps it preferred; removing it clears the choice.
+  const setHook = (index, value) => setDraft((current) => {
+    const before = current.hooks[index]
+    const preferredHook = current.preferredHook && current.preferredHook === before.trim() ? value.trim() : current.preferredHook
+    return { ...current, hooks: current.hooks.map((hook, i) => (i === index ? value : hook)), preferredHook }
+  })
+  const removeHook = (index) => setDraft((current) => {
+    const hooks = current.hooks.filter((_, i) => i !== index)
+    return { ...current, hooks: hooks.length ? hooks : [''], preferredHook: current.preferredHook === current.hooks[index].trim() ? '' : current.preferredHook }
+  })
+
+  function save() {
+    const finished = finishedIdea(draft)
+    if (!finished.title) { setProblem('Give the idea a title first.'); setOpen('concept', true); setTimeout(() => titleRef.current?.focus()); return null }
+    onSave(finished)
+    dirtyRef.current = false
+    setSaved(draftOf(finished))
+    setDraft(draftOf(finished))
+    setStored(true)
+    setNote('Saved')
+    return finished
+  }
+
+  // Cmd/Ctrl + S saves.
+  useEffect(() => {
+    const onKey = (event) => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') { event.preventDefault(); save() } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  function duplicate() {
+    const finished = dirty || !stored ? save() : finishedIdea(draft)
+    if (finished) onDuplicate(finished)
+  }
+
+  const hooks = draft.hooks.map((hook) => hook.trim()).filter(Boolean)
+  const shots = shotProgress(draft.shots)
+  const filled = (...values) => values.filter((value) => (Array.isArray(value) ? value.length : value)).length
+  const title = draft.title.trim() || (isNew ? 'New idea' : 'Untitled idea')
+
+  return (
+    <form
+      className="idea-page"
+      aria-label={isNew && !stored ? 'New idea' : 'Idea details'}
+      onSubmit={(event) => { event.preventDefault(); save() }}
+      // Enter in a one-line field doesn't save the whole idea by accident; Save (or Cmd/Ctrl + S) does.
+      onKeyDown={(event) => { if (event.key === 'Enter' && event.target.tagName === 'INPUT' && event.target.type !== 'submit') event.preventDefault() }}
+    >
+      <div className="idea-topbar">
+        <button type="button" className="back-button" onClick={onBack}><span aria-hidden="true">←</span> Back</button>
+        <div className="idea-topbar-title">
+          <h1 title={title}>{title}</h1>
+          <span className={`phase-pill phase-${draft.phase}`}>{labelOf(PHASES, draft.phase)}</span>
+          {card.ref && <CopyButton text={card.ref} what={`reference ${card.ref}`} label={card.ref} className="ref-copy" />}
+        </div>
+        <span className="idea-status" role="status">{problem ? '' : dirty ? 'Unsaved changes' : note}</span>
+        <div className="idea-topbar-actions">
+          {stored && (
+            <MoreMenu
+              label="More actions for this idea"
+              items={[
+                { label: 'Duplicate', onSelect: duplicate },
+                { label: 'Delete idea', onSelect: () => setConfirmDelete(true), danger: true },
+              ]}
+            />
+          )}
+          <button type="submit" className="button primary">Save</button>
+        </div>
+      </div>
+      {problem && <p className="field-error idea-problem" role="alert">{problem}</p>}
+
+      <Section id="concept" title="Concept" open={open.concept} onToggle={setOpen} summary={filled(draft.inspiration, draft.destination, draft.seriesId, draft.pillar, draft.effort) ? [draft.destination, seriesNames[draft.seriesId], labelOf(PILLARS, draft.pillar)].filter(Boolean).join(' · ') : ''}>
+        <label>Idea title<input ref={titleRef} value={draft.title} onChange={set('title')} placeholder="e.g. Penang street food in one minute" maxLength={200} /></label>
+        <label>Inspiration<textarea value={draft.inspiration} onChange={set('inspiration')} rows={2} placeholder="A link, a creator, a moment that sparked it…" maxLength={2000} /></label>
+        <div className="field-row">
+          <label>Destination
+            <input value={draft.destination} onChange={set('destination')} list="destination-suggestions" placeholder="e.g. Kyoto" maxLength={100} autoComplete="off" />
+            <datalist id="destination-suggestions">{destinationsOf(cards).map((place) => <option key={place} value={place} />)}</datalist>
+          </label>
+          <SeriesPicker cards={cards} value={draft.seriesId} onSelect={(id) => change({ seriesId: id })} {...seriesActions} />
+        </div>
+        <div className="field-row">
+          <label>Content pillar
+            <select value={draft.pillar} onChange={set('pillar')}><option value="">Not set</option>{PILLARS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select>
+          </label>
+          <label>Estimated effort
+            <select value={draft.effort} onChange={set('effort')}><option value="">Not set</option>{EFFORTS.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}</select>
+          </label>
+        </div>
+      </Section>
+
+      <Section id="creative" title="Creative" open={open.creative} onToggle={setOpen} summary={[hooks.length && `${hooks.length} hook${hooks.length === 1 ? '' : 's'}`, draft.caption.trim() && 'caption', draft.script.trim() && 'script', draft.music.trim() && 'music'].filter(Boolean).join(' · ')}>
+        <div className="hooks">
+          <span className="field-label">Hooks</span>
+          {draft.hooks.map((hook, index) => (
+            <div key={index} className="hook-row">
+              <textarea value={hook} onChange={(event) => setHook(index, event.target.value)} rows={2} placeholder={index === 0 ? 'The first line or first second that stops the scroll' : 'Another hook to test'} maxLength={500} aria-label={`Hook ${index + 1}`} />
+              {(draft.hooks.length > 1 || hook) && <button type="button" className="icon-button" onClick={() => removeHook(index)} aria-label={`Remove hook ${index + 1}`}>×</button>}
+            </div>
+          ))}
+          {draft.hooks.length < 10 && <button type="button" className="link-button add-hook" onClick={() => change({ hooks: [...draft.hooks, ''] })}>+ Add another hook</button>}
+        </div>
+        <label>Preferred hook
+          <select value={hooks.includes(draft.preferredHook) ? draft.preferredHook : ''} onChange={set('preferredHook')} disabled={!hooks.length}>
+            <option value="">{hooks.length ? 'Not chosen yet' : 'Write a hook first'}</option>
+            {hooks.map((hook, index) => <option key={index} value={hook}>{hook.length > 90 ? `${hook.slice(0, 90)}…` : hook}</option>)}
+          </select>
+        </label>
+        <div className="copy-field">
+          <div className="field-head"><label htmlFor="idea-caption">Caption</label><CopyButton text={draft.caption} what="caption" /></div>
+          <textarea id="idea-caption" value={draft.caption} onChange={set('caption')} rows={4} maxLength={5000} />
+          <span className="char-count">{draft.caption.length} characters</span>
+        </div>
+        <div className="copy-field">
+          <div className="field-head"><label htmlFor="idea-script">Script</label><CopyButton text={draft.script} what="script" /></div>
+          <textarea id="idea-script" className="script" value={draft.script} onChange={set('script')} rows={10} placeholder="Write the full script or voice over here." maxLength={50000} />
+        </div>
+        <label>Music<input value={draft.music} onChange={set('music')} placeholder="Song, artist, or trending sound link" maxLength={300} /></label>
+      </Section>
+
+      <Section id="production" title="Production" open={open.production} onToggle={setOpen} summary={[labelOf(FOOTAGE, draft.footage), shots.total && `${shots.done} of ${shots.total} shots filmed`].filter(Boolean).join(' · ')}>
+        <fieldset className="pill-pick types">
+          <legend>Content type and editing style</legend>
+          {TYPES.map((type) => (
+            <label key={type.id} className={`type-tag type-${type.id}${draft.types.includes(type.id) ? ' chosen' : ''}`}>
+              <input type="checkbox" checked={draft.types.includes(type.id)} onChange={() => toggleType(type.id)} />
+              <span aria-hidden="true" className="tick">{draft.types.includes(type.id) ? '✓' : '+'}</span>{type.label}
+            </label>
+          ))}
+        </fieldset>
+        <label>Footage status
+          <select value={draft.footage} onChange={set('footage')}><option value="">Not set</option>{FOOTAGE.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</select>
+        </label>
+        <ShotList shots={draft.shots} onChange={(next) => change({ shots: next })} />
+        <label>Notes<textarea value={draft.notes} onChange={set('notes')} rows={3} maxLength={5000} /></label>
+      </Section>
+
+      <Section id="publishing" title="Publishing" open={open.publishing} onToggle={setOpen} summary={[labelOf(PLATFORMS, draft.platform), draft.postDate && `posts ${draft.postDate}`].filter(Boolean).join(' · ')}>
+        <fieldset className="pill-pick">
+          <legend>Platform (one per idea; duplicate it for another platform)</legend>
+          {PLATFORMS.map((platform) => (
+            <label key={platform.id} className={draft.platform === platform.id ? 'chosen' : ''}>
+              <input type="radio" name="platform" value={platform.id} checked={draft.platform === platform.id} onChange={set('platform')} />
+              <span className="icon-chip"><PlatformIcon id={platform.id} size={16} /></span>{platform.label}
+            </label>
+          ))}
+          <label className={draft.platform === '' ? 'chosen' : ''}>
+            <input type="radio" name="platform" value="" checked={draft.platform === ''} onChange={set('platform')} />Not yet
+          </label>
+        </fieldset>
+        <fieldset className="pill-pick">
+          <legend>Phase</legend>
+          {PHASES.map((phase) => (
+            <label key={phase.id} className={draft.phase === phase.id ? 'chosen' : ''}>
+              <input type="radio" name="phase" value={phase.id} checked={draft.phase === phase.id} onChange={set('phase')} />{phase.label}
+            </label>
+          ))}
+        </fieldset>
+        <div className="field-row three">
+          <label>Priority<select value={draft.priority} onChange={set('priority')}>{PRIORITIES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
+          <label>Target post date<input type="date" value={draft.postDate} onChange={set('postDate')} /></label>
+          <label>Idea created<input type="date" value={draft.ideaDate} onChange={set('ideaDate')} /></label>
+        </div>
+      </Section>
+
+      {confirmDelete && createPortal(
+        <div className="dialog-backdrop" onMouseDown={() => setConfirmDelete(false)}>
+          <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-idea-title" onMouseDown={(event) => event.stopPropagation()}>
+            <div className="dialog-head"><h2 id="delete-idea-title">Delete this idea?</h2></div>
+            <p>“{saved.title}” and everything in it (hooks, caption, script, shot list) will be gone. This can’t be undone.</p>
+            <div className="dialog-actions">
+              <button type="button" className="button" onClick={() => setConfirmDelete(false)} autoFocus>Keep it</button>
+              <button type="button" className="button danger" onClick={() => { dirtyRef.current = false; onDelete(card) }}>Delete idea</button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </form>
+  )
+}
+
+function Section({ id, title, open, onToggle, summary, children }) {
+  return (
+    <details className="idea-section" open={open} onToggle={(event) => onToggle(id, event.currentTarget.open)}>
+      <summary>
+        <h2>{title}</h2>
+        {!open && summary && <span className="section-summary">{summary}</span>}
+        <span className="section-chevron" aria-hidden="true">▾</span>
+      </summary>
+      <div className="section-body">{children}</div>
+    </details>
+  )
+}

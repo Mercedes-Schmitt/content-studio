@@ -1,0 +1,217 @@
+// The external API, /api/v1/*: for apps such as ChatGPT (through an MCP connector) to read content ideas and,
+// with the person's approval, create and update them. Separate from the website's own /api routes and sign-in:
+// it accepts only integration tokens (Authorization: Bearer csk_...), checked by the database on every call.
+// See docs/api/README.md and docs/api/openapi.json.
+import { supabaseConfig } from '../auth.mjs'
+import { destinationsOf } from '../../shared/ideaBank.mjs'
+import { ApiError, IDEA_FIELDS, detail, dupKey, metadataValues, summary } from './fields.mjs'
+import { findIdea, ideasOf, listIdeas, parseListQuery, planCreate, planSeries, planUpdate, seriesOfRows, toRows } from './ideas.mjs'
+import { modeOf, operationOf, sha256, signPreview, verifyCommit } from './preview.mjs'
+
+export const MAX_BODY = 256 * 1024
+const BEARER = /^Bearer\s+(csk_[A-Za-z0-9_-]{20,100})$/
+
+const reply = (status, body, headers = {}) => new Response(JSON.stringify(body), {
+  status,
+  headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers },
+})
+const problem = (status, code, message, details) => reply(status, { error: { code, message, ...(details?.length && { details }) } })
+
+// Database errors (raised by the studio_api_* functions) as API errors. Messages never include SQL or internals.
+function fromDatabase(status, body) {
+  const code = body?.code || ''
+  const message = String(body?.message || '')
+  if (status === 404 && code === 'PGRST202') return new ApiError(503, 'not_set_up', 'The API isn’t set up yet: run supabase/studio-api.sql.')
+  if (code === 'P0401') return new ApiError(401, 'invalid_credentials', 'The credential is missing, wrong, expired or revoked.')
+  if (code === 'P0403') return new ApiError(403, 'forbidden', 'This credential can only read.')
+  if (code === 'P0429') return new ApiError(429, 'rate_limited', 'Too many requests. Wait a minute and try again.')
+  if (code === 'P0410') return new ApiError(409, 'idempotency_conflict', 'This Idempotency-Key was already used for a different request.')
+  if (code === 'P0404') return new ApiError(404, 'not_found', 'No idea with that id or reference.')
+  if (code === 'P0409' && message.startsWith('duplicate:')) return new ApiError(409, 'duplicate', `An idea with the same title, destination and platform exists${message.slice(10) ? ` (${message.slice(10)})` : ''}. Set allow_duplicate: true to create it anyway.`)
+  if (code === 'P0409') return new ApiError(409, 'version_conflict', 'The idea changed since you read it. Get it again and preview the change again.')
+  return new ApiError(500, 'server_error', 'Something went wrong on the server.')
+}
+
+/** The few database calls the API makes, all through the studio_api_* functions with the integration's token. */
+export function apiDatabase({ url, anon }, token, fetchImpl) {
+  async function rpc(fn, args) {
+    let response
+    try {
+      response = await fetchImpl(`${url}/rest/v1/rpc/${fn}`, {
+        method: 'POST',
+        headers: { apikey: anon, Authorization: `Bearer ${anon}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_token: token, ...args }),
+      })
+    } catch {
+      throw new ApiError(503, 'unavailable', 'The database couldn’t be reached. Try again shortly.')
+    }
+    const body = response.status === 204 ? null : await response.json().catch(() => null)
+    if (!response.ok) throw fromDatabase(response.status, body)
+    return body
+  }
+  return {
+    whoami: async (write) => (await rpc('studio_api_whoami', { p_write: write }))[0],
+    read: async () => toRows(await rpc('studio_api_read', {})),
+    write: (action, ops, idempotency) => rpc('studio_api_write', { p_action: action, p_ops: ops, p_idem_key: idempotency?.key ?? null, p_idem_hash: idempotency?.hash ?? null }),
+  }
+}
+
+async function readBody(request) {
+  const text = await request.text()
+  if (text.length > MAX_BODY) throw new ApiError(413, 'too_large', `Requests can be at most ${MAX_BODY / 1024} KB.`)
+  if (!text.trim()) return {}
+  try { return JSON.parse(text) } catch { throw new ApiError(400, 'invalid_json', 'The body isn’t valid JSON.') }
+}
+
+// Today's date where the studio's owner is, for a new idea's "idea created" date (same as Quick add on the website).
+export function localToday(timeZone = 'Asia/Singapore', at = new Date()) {
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at) } catch { return at.toISOString().slice(0, 10) }
+}
+
+/**
+ * Handles one /api/v1 request. deps (for tests): fetchImpl, now (ms), newId.
+ */
+export async function handleApi(request, env = {}, deps = {}) {
+  const url = new URL(request.url)
+  const fetchImpl = deps.fetchImpl || ((...args) => fetch(...args))
+  const nowMs = deps.now ? deps.now() : Date.now()
+  const newId = deps.newId || (() => crypto.randomUUID())
+  try {
+    const local = ['localhost', '127.0.0.1'].includes(url.hostname)
+    if (url.protocol !== 'https:' && !local) throw new ApiError(400, 'https_required', 'Use https.')
+    const config = supabaseConfig(env)
+    if (!config.url || !config.anon) throw new ApiError(503, 'not_set_up', 'The API isn’t connected to the database.')
+    const token = String(request.headers.get('authorization') || '').match(BEARER)?.[1]
+    if (!token) throw new ApiError(401, 'invalid_credentials', 'Send an integration token as "Authorization: Bearer csk_...".')
+    const db = apiDatabase(config, token, fetchImpl)
+    const path = url.pathname.replace(/\/+$/, '')
+    const method = request.method
+
+    if (method === 'GET' && path === '/api/v1/content-ideas') {
+      const query = parseListQuery(url.searchParams)
+      const rows = await db.read()
+      const seriesNames = Object.fromEntries(seriesOfRows(rows).map((series) => [series.id, series.name]))
+      const page = listIdeas(rows, query, seriesNames)
+      return reply(200, { items: page.items.map((row) => summary(row, query.fields)), next_cursor: page.next_cursor, ...(page.total !== undefined && { total: page.total }) })
+    }
+
+    const one = path.match(/^\/api\/v1\/content-ideas\/([^/]+)$/)
+    if (method === 'GET' && one) {
+      const fields = url.searchParams.get('fields')?.split(',').map((name) => name.trim()).filter(Boolean) || null
+      const unknown = [...url.searchParams.keys()].filter((key) => key !== 'fields')
+      if (unknown.length) throw new ApiError(400, 'invalid_request', 'Only "fields" is supported here.', unknown.map((key) => ({ field: key, code: 'unknown_parameter', message: 'Unknown parameter.' })))
+      const rows = await db.read()
+      const row = findIdea(rows, decodeURIComponent(one[1]))
+      if (!row) throw new ApiError(404, 'not_found', 'No idea with that id or reference.')
+      const seriesNames = Object.fromEntries(seriesOfRows(rows).map((series) => [series.id, series.name]))
+      if (fields) {
+        const allowed = IDEA_FIELDS.map((field) => field.name)
+        const wrong = fields.filter((name) => !allowed.includes(name))
+        if (wrong.length) throw new ApiError(400, 'invalid_request', `Unknown fields: ${wrong.join(', ')}.`, [{ field: 'fields', code: 'invalid_value', message: `Supported: ${allowed.join(', ')}.` }])
+      }
+      return reply(200, detail(row, seriesNames, fields))
+    }
+
+    if (method === 'GET' && path === '/api/v1/content-metadata') {
+      const rows = await db.read()
+      return reply(200, { ...metadataValues(), series: seriesOfRows(rows), destinations: destinationsOf(ideasOf(rows).map((row) => row.card)) })
+    }
+
+    // ---- Writes: always preview first, then commit with the person's approval ----
+    const writes = (method === 'POST' && (path === '/api/v1/content-ideas' || path === '/api/v1/series')) || (method === 'PATCH' && one)
+    if (!writes) {
+      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || one
+      throw new ApiError(known ? 405 : 404, known ? 'method_not_allowed' : 'not_found', known ? 'That method isn’t supported here.' : 'Unknown endpoint.')
+    }
+    const secret = env.STUDIO_API_PREVIEW_SECRET
+    if (!secret || secret.length < 32) throw new ApiError(503, 'not_set_up', 'Writing through the API isn’t set up yet (STUDIO_API_PREVIEW_SECRET).')
+    const body = await readBody(request)
+    const mode = modeOf(body)
+    const who = await db.whoami(true)
+    const rows = await db.read()
+    const nowIso = new Date(nowMs).toISOString()
+    const idemKey = request.headers.get('idempotency-key')?.trim() || ''
+    if (idemKey && (idemKey.length > 200 || !/^[\x21-\x7e]+$/.test(idemKey))) throw new ApiError(400, 'invalid_request', 'Idempotency-Key must be 1-200 visible characters.')
+
+    // Creating ideas
+    if (method === 'POST' && path === '/api/v1/content-ideas') {
+      const operation = operationOf('POST', 'content-ideas', body)
+      if (mode === 'preview') {
+        const plan = planCreate(body, rows, { newId, today: localToday(env.STUDIO_TIMEZONE, new Date(nowMs)), now: nowIso })
+        const preview = await signPreview(secret, { credentialId: who.credential_id, operation, changeIds: plan.changeIds, now: nowMs })
+        const blocked = plan.proposals.filter((p) => p.duplicates.length && !p.allowDuplicate)
+        return reply(200, {
+          mode: 'preview',
+          preview_token: preview.token,
+          expires_at: preview.expiresAt,
+          ideas: plan.proposals.map((p) => ({ change_id: p.change_id, proposed: summary({ card: p.card, ref: null, version: null }, ['title', 'destination', 'series_id', 'platform', 'phase', 'priority', 'content_types', 'content_pillar', 'footage_status', 'estimated_effort', 'target_post_date', 'has_hooks', 'has_caption', 'has_script', 'has_shot_list']), ...(p.duplicates.length && { possible_duplicates: p.duplicates }) })),
+          ...(blocked.length && { warnings: blocked.map((p) => ({ change_id: p.change_id, code: 'possible_duplicate', message: 'Matches an existing idea. Leave it out with "exclude", or set allow_duplicate: true on it and preview again.' })) }),
+          next_step: 'Show this to the person. If they approve, send the same request with "mode": "commit", this preview_token, "user_approved": true and an Idempotency-Key header.',
+        })
+      }
+      if (!idemKey) throw new ApiError(400, 'idempotency_key_required', 'Send an Idempotency-Key header when committing a create, so a retry can’t create it twice.')
+      await verifyCommit(secret, body, { credentialId: who.credential_id, operation, now: nowMs })
+      const plan = planCreate(body, rows, { newId, today: localToday(env.STUDIO_TIMEZONE, new Date(nowMs)), now: nowIso, exclude: body.exclude || [] })
+      if (!plan.kept.length) throw new ApiError(400, 'nothing_to_do', 'Every idea was excluded.')
+      const ops = plan.kept.map((p) => ({ op: 'insert', card: p.card, dup_key: dupKey(p.card), allow_duplicate: p.allowDuplicate, fields: Object.keys(Array.isArray(body.ideas) ? body.ideas[Number(p.change_id)] : body).filter((key) => !['mode', 'preview_token', 'user_approved', 'exclude', 'allow_duplicate'].includes(key)) }))
+      const hash = await sha256(`${operation}|${JSON.stringify(body.exclude || [])}`)
+      const result = await db.write('create_idea', ops, { key: idemKey, hash })
+      const created = result.result.map((item, index) => ({ id: item.id, ref: item.ref, title: plan.kept[index].card.title, phase: plan.kept[index].card.phase, created_at: item.created_at, version: item.version }))
+      return reply(result.replayed ? 200 : 201, { mode: 'commit', created, ...(result.replayed && { replayed: true }), ...(body.exclude?.length && { excluded: body.exclude }) })
+    }
+
+    // Creating a series
+    if (method === 'POST' && path === '/api/v1/series') {
+      const operation = operationOf('POST', 'series', body)
+      const plan = planSeries(body, rows, { newId, now: nowIso })
+      if (mode === 'preview') {
+        if (plan.existing) return reply(200, { mode: 'preview', existing: plan.existing, message: 'A series with this name already exists; use its id. Nothing to create.' })
+        const preview = await signPreview(secret, { credentialId: who.credential_id, operation, now: nowMs })
+        return reply(200, { mode: 'preview', preview_token: preview.token, expires_at: preview.expiresAt, proposed: { name: plan.card.title }, next_step: 'Commit with the same body plus "mode": "commit", this preview_token, "user_approved": true and an Idempotency-Key header.' })
+      }
+      if (plan.existing) return reply(200, { mode: 'commit', series: plan.existing, existing: true })
+      if (!idemKey) throw new ApiError(400, 'idempotency_key_required', 'Send an Idempotency-Key header when committing.')
+      await verifyCommit(secret, body, { credentialId: who.credential_id, operation, now: nowMs })
+      const result = await db.write('create_series', [{ op: 'series', card: plan.card, fields: ['name'] }], { key: idemKey, hash: await sha256(operation) })
+      const item = result.result[0]
+      return reply(item.existing || result.replayed ? 200 : 201, { mode: 'commit', series: { id: item.id, name: plan.card.title }, ...(item.existing && { existing: true }), ...(result.replayed && { replayed: true }) })
+    }
+
+    // Updating an idea
+    const row = findIdea(rows, decodeURIComponent(one[1]))
+    if (!row) throw new ApiError(404, 'not_found', 'No idea with that id or reference.')
+    const operation = operationOf('PATCH', `content-ideas/${row.card.id}`, body)
+    const stale = Number.isInteger(body.expected_version) && body.expected_version !== row.version
+    const conflict = () => new ApiError(409, 'version_conflict', `The idea is now at version ${row.version} (you sent ${body.expected_version}). Get it again before changing it.`)
+    if (mode === 'preview') {
+      if (stale) throw conflict()
+      const plan = planUpdate(body, row, rows, { newId, now: nowIso })
+      if (!plan.changes.length) return reply(200, { mode: 'preview', id: row.card.id, ref: row.ref, version: row.version, changes: [], ...(plan.skipped.length && { skipped: plan.skipped }), message: 'Nothing would change.' })
+      const preview = await signPreview(secret, { credentialId: who.credential_id, operation, version: row.version, changeIds: plan.changeIds, now: nowMs })
+      return reply(200, {
+        mode: 'preview', preview_token: preview.token, expires_at: preview.expiresAt, id: row.card.id, ref: row.ref, version: row.version,
+        changes: plan.changes, ...(plan.skipped.length && { skipped: plan.skipped }),
+        next_step: 'Show the changes to the person (especially any replaces_creative_content). If they approve, send the same request with "mode": "commit", this preview_token and "user_approved": true; leave out any change with "exclude": ["change_id"].',
+      })
+    }
+    // The preview was signed for the version the request names; whether that's still current is checked below and,
+    // atomically, by the database.
+    await verifyCommit(secret, body, { credentialId: who.credential_id, operation, version: body.expected_version, now: nowMs })
+    const hash = await sha256(`${operation}|${JSON.stringify(body.exclude || [])}`)
+    const commitReply = (item, replayed) => reply(200, { mode: 'commit', id: item.id, ref: item.ref, changed_fields: item.fields || [], updated_at: item.updated_at, version: item.version, ...(replayed && { replayed: true }) })
+    if (stale) {
+      // A retry of an update that already went through returns its first result; anything else is a real conflict.
+      if (!idemKey) throw conflict()
+      const replay = await db.write('update_idea', [{ op: 'update', card: row.card, expected_version: body.expected_version, fields: [] }], { key: idemKey, hash })
+      return commitReply(replay.result[0], true)
+    }
+    const plan = planUpdate(body, row, rows, { newId, now: nowIso, exclude: body.exclude || [] })
+    if (!plan.changes.length) throw new ApiError(400, 'nothing_to_do', 'Nothing would change.')
+    const fields = [...new Set(plan.changes.map((change) => change.field))]
+    const result = await db.write('update_idea', [{ op: 'update', card: plan.card, expected_version: body.expected_version, fields }], idemKey ? { key: idemKey, hash } : null)
+    return commitReply(result.result[0], result.replayed)
+  } catch (error) {
+    if (error instanceof ApiError) return problem(error.status, error.code, error.message, error.details)
+    return problem(500, 'server_error', 'Something went wrong on the server.')
+  }
+}

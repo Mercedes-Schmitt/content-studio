@@ -1,0 +1,136 @@
+# Content Studio API v1
+
+A private API so apps such as ChatGPT (through an MCP connector) can read your content ideas and, with your approval,
+create and develop them. Content Studio stays the single source of truth: the API reads and writes the same
+`studio_cards` rows the website uses, through the same validation.
+
+- **Base URL:** `https://content.actuallyonmymind.com/api/v1` (local: `http://127.0.0.1:5300/api/v1`)
+- **Specification:** [`openapi.json`](openapi.json), generated from the code (`npm run api:docs`). This file is the authority
+  on fields, allowed values, limits and responses; this page only explains how to use it.
+
+## Endpoints
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/content-ideas` | List, search and filter ideas (compact summaries, 20 per page, up to 100) |
+| GET | `/content-ideas/{id}` | One idea in full; `{id}` is the internal id or the reference (`IDEA-012`) |
+| POST | `/content-ideas` | Create one idea, or up to 20 with `{ "ideas": [...] }` (preview, then commit) |
+| PATCH | `/content-ideas/{id}` | Change some fields, or append hooks, notes or shots (preview, then commit) |
+| GET | `/content-metadata` | Allowed values, limits, your series and the destinations you've used |
+| POST | `/series` | Create a series, or get the existing one with that name (preview, then commit) |
+
+Not supported, on purpose: deleting ideas, renaming or deleting series (do those on the website), publishing to social
+media, SEO to-dos and anything else in the studio.
+
+## Authentication
+
+Every request sends an integration token: `Authorization: Bearer csk_...`. Tokens are separate from your Quest login,
+belong to your studio admin account, and are either **read** (GET only) or **write** (GET plus preview/commit). The
+database stores only a SHA-256 hash; the token itself is shown once, when it's created. Every request is checked:
+the token exists, isn't revoked or expired, its account is still a studio admin, and it's under 120 requests a minute.
+
+### Create, rotate and revoke tokens
+
+Run these in the Supabase SQL editor (they can't be called through the API). Copy the token straight into the app that
+needs it; don't save it anywhere else.
+
+```sql
+-- New token: account email, a name for the app, 'read' or 'write', days until it expires (0 = never).
+select * from public.studio_api_create_credential('your-quest-email@example.com', 'ChatGPT', 'write', 90);
+
+-- See your tokens (only the last 4 characters are kept, for recognising them).
+select id, name, scope, token_hint, created_at, expires_at, revoked_at, last_used_at from public.studio_api_credentials order by created_at desc;
+
+-- Replace a token: returns a new one; the old one stops working after the grace period in minutes (0 = now).
+select * from public.studio_api_rotate_credential('<credential id>', 90, 10);
+
+-- Stop a token immediately.
+select public.studio_api_revoke_credential('<credential id>');
+```
+
+## Preview and commit (every write)
+
+Nothing is written until you've approved it. Each write is sent twice:
+
+1. **Preview:** send the request with `"mode": "preview"` (or no mode). Nothing changes. The reply shows exactly what
+   would happen (each proposed idea, or each field change with its current and proposed value, marked
+   `replaces_creative_content` when existing writing would be replaced), any likely duplicates, and a `preview_token`
+   that lasts 15 minutes.
+2. **The app shows you the preview and asks.** A token or a preview_token is never approval by itself.
+3. **Commit:** only after you approve, the app sends **the same request** with `"mode": "commit"`, the `preview_token`
+   and `"user_approved": true`. Creates also need an `Idempotency-Key` header. To accept only part of a preview, add
+   `"exclude": ["<change_id>", ...]` with ids from the preview.
+
+A commit is refused if anything differs from the preview, the preview expired or came from another token, or the idea
+changed in the meantime (409: get it again and preview again).
+
+```http
+POST /api/v1/content-ideas
+Authorization: Bearer csk_...
+Content-Type: application/json
+
+{ "title": "What's in my bag: Japan edition", "destination": "Japan", "platform": "ig-reel", "footage_status": "not-filmed", "mode": "preview" }
+```
+
+```http
+POST /api/v1/content-ideas
+Authorization: Bearer csk_...
+Idempotency-Key: 6f1c2b7e-japan-bag
+Content-Type: application/json
+
+{ "title": "What's in my bag: Japan edition", "destination": "Japan", "platform": "ig-reel", "footage_status": "not-filmed",
+  "mode": "commit", "preview_token": "<from the preview>", "user_approved": true }
+```
+
+## Working on an idea over several conversations
+
+- Find it: `GET /content-ideas?q=nikko` or `GET /content-ideas/IDEA-042`. Lists return summaries with `has_caption`,
+  `has_script`, etc.; get one idea (or only some fields, `?fields=caption,script`) when you need the full text.
+- Change it: `PATCH /content-ideas/IDEA-042` with `expected_version` (from the GET) and only the fields that change.
+  A field at the top level replaces its value (`null` clears it). `"append": { "hooks": [...], "notes": "...",
+  "shot_list": [...] }` adds without replacing; anything already there is skipped, so a retry never adds it twice.
+- `preferred_hook` must be one of the idea's hooks (existing or added in the same update).
+- Setting `target_post_date` is only a plan: it never marks the idea scheduled or posts anything.
+- Incremental sync: `GET /content-ideas?updated_since=2026-12-20T10:00:00Z&sort=updated&order=asc`.
+
+## Duplicates and retries
+
+- A create whose title, destination and platform match an existing idea (ignoring case and spacing) is listed under
+  `possible_duplicates` in the preview and refused at commit (409) unless that idea has `"allow_duplicate": true` (for
+  example, a version for another platform) or is excluded.
+- `Idempotency-Key` (required to commit a create or series, optional for updates): repeating a request with the same key
+  and body returns the first result (`"replayed": true`) instead of writing again; the same key with a different body
+  is a 409.
+
+## Errors
+
+Always JSON: `{ "error": { "code": "...", "message": "...", "details": [{ "field", "code", "message" }] } }`.
+400 invalid request, 401 bad credential, 403 read-only token, 404 no such idea, 409 duplicate / version / idempotency
+conflict, 413 too large (256 KB), 429 rate limit, 500 server error, 503 not set up.
+
+## Setup and deployment
+
+1. **Database:** run `supabase/studio-api.sql` once in the Supabase SQL editor (after `studio.sql`). It keeps every
+   existing card, gives existing ideas references in the order they were created, and adds the API's tables and
+   functions. Until it's run, the website keeps working as before and the API answers 503.
+2. **Preview secret:** a long random string (32+ characters) that signs previews. It's a Worker secret, never in git:
+   `cd studio && npx wrangler secret put STUDIO_API_PREVIEW_SECRET` (and the same line in `studio/.env` for local dev).
+   Generate one with `openssl rand -base64 48`.
+3. **Deploy:** `npm run deploy`. Then create a token (above) and give it to the app.
+
+No service-role key is used: the Worker calls only the `studio_api_*` database functions with the public key and the
+integration token, and those functions do the checking.
+
+## Testing
+
+```
+cd studio
+npm test                  # fast unit tests (no database)
+npm run test:integration  # the API and website against a throwaway in-memory Postgres loaded with the real SQL files
+npm run check             # everything, the OpenAPI freshness check, and the production build
+```
+
+The integration tests use PGlite (Postgres in memory) set up like Supabase, so they never touch your real data. To try
+the API by hand locally: `npm run dev`, create a token in your Supabase project as above, then
+`curl -H "Authorization: Bearer csk_..." http://127.0.0.1:5300/api/v1/content-ideas`. Note that local dev uses your
+real Supabase project, so anything you commit there is real.
