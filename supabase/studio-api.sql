@@ -180,9 +180,11 @@ create policy "Studio admins read activity" on public.studio_api_activity for se
 -- Same rule as the API code (server/api/fields.mjs dupKey): lower case, trimmed, spaces collapsed.
 create or replace function public.studio_norm(p text) returns text
 language sql immutable set search_path = public as $$ select regexp_replace(lower(btrim(coalesce(p, ''))), '\s+', ' ', 'g') $$;
+-- Two ideas are likely duplicates when their title and destination match. Platforms aren't part of it: one idea covers
+-- every platform it's for. (Also in studio-platforms.sql, to update an existing database.)
 create or replace function public.studio_dup_key(p_data jsonb) returns text
 language sql immutable set search_path = public as $$
-  select public.studio_norm(p_data->>'title') || '|' || public.studio_norm(p_data->>'destination') || '|' || coalesce(p_data->>'platform', '')
+  select public.studio_norm(p_data->>'title') || '|' || public.studio_norm(p_data->>'destination')
 $$;
 
 -- --- Token management: SQL editor only (not callable through the API) ---

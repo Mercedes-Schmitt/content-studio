@@ -27,7 +27,7 @@ function fromDatabase(status, body) {
   if (code === 'P0429') return new ApiError(429, 'rate_limited', 'Too many requests. Wait a minute and try again.')
   if (code === 'P0410') return new ApiError(409, 'idempotency_conflict', 'This Idempotency-Key was already used for a different request.')
   if (code === 'P0404') return new ApiError(404, 'not_found', 'No idea with that id or reference.')
-  if (code === 'P0409' && message.startsWith('duplicate:')) return new ApiError(409, 'duplicate', `An idea with the same title, destination and platform exists${message.slice(10) ? ` (${message.slice(10)})` : ''}. Set allow_duplicate: true to create it anyway.`)
+  if (code === 'P0409' && message.startsWith('duplicate:')) return new ApiError(409, 'duplicate', `An idea with the same title and destination exists${message.slice(10) ? ` (${message.slice(10)})` : ''}. Set allow_duplicate: true to create it anyway.`)
   if (code === 'P0409') return new ApiError(409, 'version_conflict', 'The idea changed since you read it. Get it again and preview the change again.')
   return new ApiError(500, 'server_error', 'Something went wrong on the server.')
 }
@@ -63,7 +63,7 @@ async function readBody(request) {
   try { return JSON.parse(text) } catch { throw new ApiError(400, 'invalid_json', 'The body isn’t valid JSON.') }
 }
 
-// Today's date where the studio's owner is, for a new idea's "idea created" date (same as Quick add on the website).
+// Today's date where the studio's owner is, for a new idea's "idea created" date (same as a new idea on the website).
 export function localToday(timeZone = 'Asia/Singapore', at = new Date()) {
   try { return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at) } catch { return at.toISOString().slice(0, 10) }
 }
@@ -144,7 +144,7 @@ export async function handleApi(request, env = {}, deps = {}) {
           mode: 'preview',
           preview_token: preview.token,
           expires_at: preview.expiresAt,
-          ideas: plan.proposals.map((p) => ({ change_id: p.change_id, proposed: summary({ card: p.card, ref: null, version: null }, ['title', 'destination', 'series_id', 'platform', 'phase', 'priority', 'content_types', 'content_pillar', 'footage_status', 'estimated_effort', 'target_post_date', 'has_hooks', 'has_caption', 'has_script', 'has_shot_list']), ...(p.duplicates.length && { possible_duplicates: p.duplicates }) })),
+          ideas: plan.proposals.map((p) => ({ change_id: p.change_id, proposed: summary({ card: p.card, ref: null, version: null }, ['title', 'destination', 'series_id', 'platforms', 'phase', 'priority', 'content_types', 'content_pillar', 'footage_status', 'estimated_effort', 'target_post_date', 'has_hooks', 'has_caption', 'has_script', 'has_shot_list']), ...(p.duplicates.length && { possible_duplicates: p.duplicates }) })),
           ...(blocked.length && { warnings: blocked.map((p) => ({ change_id: p.change_id, code: 'possible_duplicate', message: 'Matches an existing idea. Leave it out with "exclude", or set allow_duplicate: true on it and preview again.' })) }),
           next_step: 'Show this to the person. If they approve, send the same request with "mode": "commit", this preview_token, "user_approved": true and an Idempotency-Key header.',
         })

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { bottomRank, moveIdea, rankBelow, rankNumbers, rankOrder, seriesNamesOf, withoutSeries } from '../../shared/ideaBank.mjs'
-import { PHASES, PRIORITIES, PlatformIcon, RANK, blankIdea, duplicateOf, formatDate, labelOf, newId, now, phaseIndex } from '../planner/bits.jsx'
+import { PRIORITIES, blankIdea, duplicateOf, newId, now } from '../planner/bits.jsx'
 import { IdeaBank } from '../planner/IdeaBank.jsx'
 import { CalendarView } from '../planner/CalendarView.jsx'
 import { BoardView } from '../planner/BoardView.jsx'
@@ -12,16 +12,10 @@ const VIEWS = [
   { id: 'table', label: 'Idea bank' },
   { id: 'calendar', label: 'Calendar' },
   { id: 'board', label: 'Board' },
-  { id: 'pickup', label: 'Where to pick up' },
 ]
 const VIEW_KEY = 'studio-planner-view'
 const savedView = () => { try { const v = localStorage.getItem(VIEW_KEY); return VIEWS.some((x) => x.id === v) ? v : 'table' } catch { return 'table' } }
 
-// Content ideas only: SEO to-dos have their own page. One list of every idea not yet scheduled. Highest priority
-// first; within a priority, anything with a post date (soonest first), then the ideas closest to done.
-const nearness = (card) => PHASES.length - 1 - phaseIndex(card.phase)
-const byPickUp = (a, b) => RANK[a.priority] - RANK[b.priority] || (a.postDate || '9999').localeCompare(b.postDate || '9999') || nearness(a) - nearness(b) || (a.created || '').localeCompare(b.created || '')
-const isOpen = (card) => card.phase !== 'scheduled'
 
 // Where the list was scrolled to when an idea was opened, so Back lands in the same place.
 let listScroll = null
@@ -46,7 +40,7 @@ export function PlannerPage({ route = '' }) {
     listScroll = null
   }, [route, cards])
 
-  // Saves the idea as it is, adds its copy, and opens the copy so a platform can be picked.
+  // Saves the idea as it is, adds its copy, and opens the copy.
   // The copy goes just below the original in the backlog.
   const duplicate = (card) => {
     const ideas = (cards || []).filter((item) => item.kind === 'content')
@@ -76,7 +70,6 @@ export function PlannerPage({ route = '' }) {
 
   const allContent = useMemo(() => (cards || []).filter((card) => card.kind === 'content'), [cards])
   const content = useMemo(() => allContent.filter((card) => priorityFilter === 'all' || card.priority === priorityFilter), [allContent, priorityFilter])
-  const pickUp = useMemo(() => content.filter(isOpen).sort(byPickUp), [content])
 
   if (route === 'new' || ideaId) {
     if (cards === null || (route === 'new' && !fresh)) return <section className="planner"><p className="muted">Loading…</p></section>
@@ -140,46 +133,14 @@ export function PlannerPage({ route = '' }) {
 
       {cards === null ? <p className="muted">Loading…</p> : (
         <div className="planner-view">
-          {view === 'table' && <IdeaBank cards={cards} ideas={allContent} priority={priorityFilter} setPriority={setPriorityFilter} onAdd={upsert} onOpen={(card) => openIdea(card.id)} onDuplicate={duplicate} onMove={moveTo} onMoveEdge={moveEdge} />}
+          {view === 'table' && <IdeaBank cards={cards} ideas={allContent} priority={priorityFilter} setPriority={setPriorityFilter} onOpen={(card) => openIdea(card.id)} onDuplicate={duplicate} onMove={moveTo} onMoveEdge={moveEdge} />}
           {view === 'calendar' && <CalendarView ideas={content} onChange={upsert} onOpen={(card) => openIdea(card.id)} />}
           {view === 'board' && <BoardView ideas={content} onChange={upsert} onOpen={(card) => openIdea(card.id)} />}
-          {view === 'pickup' && <PickUpList items={pickUp} onOpen={(card) => openIdea(card.id)} onChange={upsert} />}
         </div>
       )}
 
       {pasting && <PasteIdeas onAdd={addPasted} onClose={() => setPasting(false)} />}
     </section>
-  )
-}
-
-function PickUpList({ items, onOpen, onChange }) {
-  const groups = PRIORITIES.map((priority) => ({ ...priority, items: items.filter((item) => item.priority === priority.id) })).filter((group) => group.items.length)
-  return (
-    <div className="pickup">
-      <p className="pickup-note muted">Every idea that isn't scheduled yet. Scheduled ideas drop off this list. SEO to-dos live on the SEO page.</p>
-      {groups.length === 0 && <p className="column-empty">Nothing open. Add an idea to get going.</p>}
-      {groups.map((group) => (
-        <section key={group.id} className="pickup-group">
-          <h2 className="column-title">{group.label} priority <span className="count">{group.items.length}</span></h2>
-          <ol className="pickup-list">
-            {group.items.map((item) => (
-              <li key={item.id} className="pickup-item content">
-                <div className="pickup-main">
-                  <button type="button" className="link-button" onClick={() => onOpen(item)}>{item.platform && <PlatformIcon id={item.platform} />} <strong>{item.title}</strong></button>
-                  <span className="card-meta">
-                    <span className="source content">{labelOf(PHASES, item.phase)}</span>
-                    {item.postDate && <span className="due">Posts {formatDate(item.postDate)}</span>}
-                  </span>
-                </div>
-                <select className="priority-select" value={item.priority} onChange={(event) => onChange({ ...item, priority: event.target.value })} aria-label={`Priority for "${item.title}"`}>
-                  {PRIORITIES.map((priority) => <option key={priority.id} value={priority.id}>{priority.label}</option>)}
-                </select>
-              </li>
-            ))}
-          </ol>
-        </section>
-      ))}
-    </div>
   )
 }
 

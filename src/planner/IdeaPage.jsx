@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { EFFORTS, FOOTAGE, PILLARS } from '../../shared/plannerFields.mjs'
+import { EFFORTS, FOOTAGE, LIMITS, PILLARS, writingLabel } from '../../shared/plannerFields.mjs'
 import { EXTRA_DEFAULTS, destinationsOf, finishedIdea, hasUnsavedChanges, shotProgress } from '../../shared/ideaBank.mjs'
 import { setLeaveGuard } from '../leaveGuard.js'
 import { PHASES, PLATFORMS, PRIORITIES, TYPES, PlatformIcon, labelOf } from './bits.jsx'
@@ -12,7 +12,7 @@ const SECTIONS_KEY = 'studio-idea-sections'
 const DEFAULT_OPEN = { concept: true, creative: false, production: false, publishing: true }
 const savedSections = () => { try { return { ...DEFAULT_OPEN, ...JSON.parse(localStorage.getItem(SECTIONS_KEY) || '{}') } } catch { return DEFAULT_OPEN } }
 
-const draftOf = (card) => ({ ...EXTRA_DEFAULTS, ...card, hooks: card.hooks?.length ? card.hooks : [''], shots: card.shots || [], types: card.types || [] })
+const draftOf = (card) => ({ ...EXTRA_DEFAULTS, ...card, hooks: card.hooks?.length ? card.hooks : [''], shots: card.shots || [], types: card.types || [], platforms: card.platforms || [] })
 
 /**
  * One idea on its own page, for a new idea and for viewing or changing an existing one. Sections fold away; the title,
@@ -49,6 +49,8 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
   })
   const change = (fields) => { setDraft((current) => ({ ...current, ...fields })); setNote(''); setProblem('') }
   const set = (field) => (event) => change({ [field]: event.target.value })
+  // Kept in the same order as the list, so the same choices always save the same way.
+  const togglePlatform = (id) => change({ platforms: PLATFORMS.map((p) => p.id).filter((p) => (p === id ? !draft.platforms.includes(id) : draft.platforms.includes(p))) })
   const toggleType = (type) => change({ types: draft.types.includes(type) ? draft.types.filter((t) => t !== type) : [...draft.types, type] })
   // Editing the preferred hook keeps it preferred; removing it clears the choice.
   const setHook = (index, value) => setDraft((current) => {
@@ -86,6 +88,10 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
   }
 
   const hooks = draft.hooks.map((hook) => hook.trim()).filter(Boolean)
+  // An idea only for the blog keeps its article draft and outline in caption and script, so they're labelled that way.
+  const captionLabel = writingLabel(draft.platforms, 'caption')
+  const scriptLabel = writingLabel(draft.platforms, 'script')
+  const blog = captionLabel !== 'Caption' // only for the blog: the caption box holds a whole article
   const shots = shotProgress(draft.shots)
   const filled = (...values) => values.filter((value) => (Array.isArray(value) ? value.length : value)).length
   const title = draft.title.trim() || (isNew ? 'New idea' : 'Untitled idea')
@@ -142,12 +148,12 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
         </div>
       </Section>
 
-      <Section id="creative" title="Creative" open={open.creative} onToggle={setOpen} summary={[hooks.length && `${hooks.length} hook${hooks.length === 1 ? '' : 's'}`, draft.caption.trim() && 'caption', draft.script.trim() && 'script', draft.music.trim() && 'music'].filter(Boolean).join(' · ')}>
+      <Section id="creative" title="Creative" open={open.creative} onToggle={setOpen} summary={[hooks.length && `${hooks.length} hook${hooks.length === 1 ? '' : 's'}`, draft.caption.trim() && captionLabel.toLowerCase(), draft.script.trim() && scriptLabel.toLowerCase(), draft.music.trim() && 'music'].filter(Boolean).join(' · ')}>
         <div className="hooks">
           <span className="field-label">Hooks</span>
           {draft.hooks.map((hook, index) => (
             <div key={index} className="hook-row">
-              <textarea value={hook} onChange={(event) => setHook(index, event.target.value)} rows={2} placeholder={index === 0 ? 'The first line or first second that stops the scroll' : 'Another hook to test'} maxLength={500} aria-label={`Hook ${index + 1}`} />
+              <textarea value={hook} onChange={(event) => setHook(index, event.target.value)} rows={2} placeholder={index === 0 ? (blog ? 'A headline or opening line that makes people read on' : 'The first line or first second that stops the scroll') : 'Another hook to test'} maxLength={500} aria-label={`Hook ${index + 1}`} />
               {(draft.hooks.length > 1 || hook) && <button type="button" className="icon-button" onClick={() => removeHook(index)} aria-label={`Remove hook ${index + 1}`}>×</button>}
             </div>
           ))}
@@ -160,13 +166,13 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
           </select>
         </label>
         <div className="copy-field">
-          <div className="field-head"><label htmlFor="idea-caption">Caption</label><CopyButton text={draft.caption} what="caption" /></div>
-          <textarea id="idea-caption" value={draft.caption} onChange={set('caption')} rows={4} maxLength={5000} />
+          <div className="field-head"><label htmlFor="idea-caption">{captionLabel}</label><CopyButton text={draft.caption} what={captionLabel.toLowerCase()} /></div>
+          <textarea id="idea-caption" className={blog ? 'script' : undefined} value={draft.caption} onChange={set('caption')} rows={blog ? 12 : 4} placeholder={blog ? 'Write the article here.' : undefined} maxLength={LIMITS.caption} />
           <span className="char-count">{draft.caption.length} characters</span>
         </div>
         <div className="copy-field">
-          <div className="field-head"><label htmlFor="idea-script">Script</label><CopyButton text={draft.script} what="script" /></div>
-          <textarea id="idea-script" className="script" value={draft.script} onChange={set('script')} rows={10} placeholder="Write the full script or voice over here." maxLength={50000} />
+          <div className="field-head"><label htmlFor="idea-script">{scriptLabel}</label><CopyButton text={draft.script} what={scriptLabel.toLowerCase()} /></div>
+          <textarea id="idea-script" className="script" value={draft.script} onChange={set('script')} rows={10} placeholder={blog ? 'The headings, and the points to cover under each.' : 'Write the full script or voice over here.'} maxLength={LIMITS.script} />
         </div>
         <label>Music<input value={draft.music} onChange={set('music')} placeholder="Song, artist, or trending sound link" maxLength={300} /></label>
       </Section>
@@ -188,18 +194,16 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
         <label>Notes<textarea value={draft.notes} onChange={set('notes')} rows={3} maxLength={5000} /></label>
       </Section>
 
-      <Section id="publishing" title="Publishing" open={open.publishing} onToggle={setOpen} summary={[labelOf(PLATFORMS, draft.platform), draft.postDate && `posts ${draft.postDate}`].filter(Boolean).join(' · ')}>
+      <Section id="publishing" title="Publishing" open={open.publishing} onToggle={setOpen} summary={[draft.platforms.map((id) => labelOf(PLATFORMS, id)).join(', '), draft.postDate && `posts ${draft.postDate}`].filter(Boolean).join(' · ')}>
         <fieldset className="pill-pick">
-          <legend>Platform (one per idea; duplicate it for another platform)</legend>
+          <legend>Platforms (pick any, or none yet)</legend>
           {PLATFORMS.map((platform) => (
-            <label key={platform.id} className={draft.platform === platform.id ? 'chosen' : ''}>
-              <input type="radio" name="platform" value={platform.id} checked={draft.platform === platform.id} onChange={set('platform')} />
+            <label key={platform.id} className={draft.platforms.includes(platform.id) ? 'chosen' : ''}>
+              <input type="checkbox" name="platforms" value={platform.id} checked={draft.platforms.includes(platform.id)} onChange={() => togglePlatform(platform.id)} />
               <span className="icon-chip"><PlatformIcon id={platform.id} size={16} /></span>{platform.label}
+              {draft.platforms.includes(platform.id) && <span className="tick" aria-hidden="true">✓</span>}
             </label>
           ))}
-          <label className={draft.platform === '' ? 'chosen' : ''}>
-            <input type="radio" name="platform" value="" checked={draft.platform === ''} onChange={set('platform')} />Not yet
-          </label>
         </fieldset>
         <fieldset className="pill-pick">
           <legend>Phase</legend>
@@ -220,7 +224,7 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
         <div className="dialog-backdrop" onMouseDown={() => setConfirmDelete(false)}>
           <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-idea-title" onMouseDown={(event) => event.stopPropagation()}>
             <div className="dialog-head"><h2 id="delete-idea-title">Delete this idea?</h2></div>
-            <p>“{saved.title}” and everything in it (hooks, caption, script, shot list) will be gone. This can’t be undone.</p>
+            <p>“{saved.title}” and everything in it (hooks, {captionLabel.toLowerCase()}, {scriptLabel.toLowerCase()}, shot list) will be gone. This can’t be undone.</p>
             <div className="dialog-actions">
               <button type="button" className="button" onClick={() => setConfirmDelete(false)} autoFocus>Keep it</button>
               <button type="button" className="button danger" onClick={() => { dirtyRef.current = false; onDelete(card) }}>Delete idea</button>

@@ -1,7 +1,7 @@
 // The API's view of a content idea: field names (snake_case, as outside apps expect), how each maps to the stored
 // card, how it's checked, and the compact and full shapes returned. Every list of allowed values and every length
 // limit comes from shared/plannerFields.mjs, the same source the website and its save check use.
-import { EFFORTS, FOOTAGE, LIMITS, PHASES, PILLARS, PLATFORMS, PRIORITIES, TYPES, ids } from '../../shared/plannerFields.mjs'
+import { EFFORTS, FOOTAGE, LIMITS, PHASES, PILLARS, PLATFORMS, PRIORITIES, TYPES, ids, writingLabels } from '../../shared/plannerFields.mjs'
 import { shotProgress } from '../../shared/ideaBank.mjs'
 
 // group: where the field sits in a full idea. creative: holds writing that a replace would lose. append: can be
@@ -22,7 +22,7 @@ export const IDEA_FIELDS = [
   { name: 'footage_status', key: 'footage', group: 'production', type: 'enum', values: ids(FOOTAGE) },
   { name: 'shot_list', key: 'shots', group: 'production', type: 'shots', max: LIMITS.shot, maxItems: LIMITS.shots, creative: true, append: true },
   { name: 'notes', key: 'notes', group: 'production', type: 'string', max: LIMITS.notes, creative: true, append: true },
-  { name: 'platform', key: 'platform', group: 'publishing', type: 'enum', values: ids(PLATFORMS) },
+  { name: 'platforms', key: 'platforms', group: 'publishing', type: 'enums', values: ids(PLATFORMS), append: true },
   { name: 'phase', key: 'phase', group: 'publishing', type: 'enum', values: ids(PHASES), clearable: false },
   { name: 'priority', key: 'priority', group: 'publishing', type: 'enum', values: ids(PRIORITIES), clearable: false },
   { name: 'target_post_date', key: 'postDate', group: 'publishing', type: 'date' },
@@ -111,15 +111,18 @@ export function dedupe(list, key = (item) => norm(item)) {
   return list.filter((item) => { const k = key(item); if (seen.has(k)) return false; seen.add(k); return true })
 }
 
-/** The duplicate check: same title, destination and platform once case and spacing are ignored. Matches the SQL. */
-export const dupKey = (card) => `${norm(card.title)}|${norm(card.destination)}|${card.platform || ''}`
+/**
+ * The duplicate check: same title and destination once case and spacing are ignored. Platforms aren't part of it any
+ * more: one idea covers every platform it's for. Matches studio_dup_key in the SQL.
+ */
+export const dupKey = (card) => `${norm(card.title)}|${norm(card.destination)}`
 
 // ---- What's returned ---------------------------------------------------------------------------------------------
 
 const emptyToNull = (value) => (isBlank(value) ? null : value)
 
 // The fields a list returns (and the ones `fields=` may choose from). id and ref always come back.
-export const SUMMARY_FIELDS = ['rank', 'title', 'destination', 'series_id', 'platform', 'phase', 'priority', 'content_types', 'content_pillar', 'footage_status',
+export const SUMMARY_FIELDS = ['rank', 'title', 'destination', 'series_id', 'platforms', 'phase', 'priority', 'content_types', 'content_pillar', 'footage_status',
   'estimated_effort', 'target_post_date', 'created_at', 'updated_at', 'version', 'has_hooks', 'has_caption', 'has_script', 'has_shot_list']
 
 /** A short version of an idea for lists: empty fields are left out to keep responses small. */
@@ -130,7 +133,7 @@ export function summary(row, fields = SUMMARY_FIELDS) {
     title: card.title,
     destination: card.destination,
     series_id: card.seriesId,
-    platform: card.platform,
+    platforms: card.platforms,
     phase: card.phase,
     priority: card.priority,
     content_types: card.types,
@@ -180,6 +183,8 @@ export function metadataValues() {
     content_pillars: list(PILLARS),
     footage_statuses: list(FOOTAGE),
     estimated_efforts: list(EFFORTS),
+    // Platforms whose caption and script the website shows under other names (blog: article draft and outline).
+    field_labels: writingLabels(),
     limits: Object.fromEntries(IDEA_FIELDS.filter((field) => field.max).map((field) => [field.name, field.maxItems ? { max_items: field.maxItems, max_length: field.max } : { max_length: field.max }])),
   }
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { PlatformIcon, TypeTags, labelOf, PHASES, today } from './bits.jsx'
+import { PlatformIcons, TypeTags, labelOf, PHASES, today } from './bits.jsx'
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const iso = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -51,7 +51,7 @@ export function CalendarView({ ideas, onChange, onOpen }) {
           {unscheduled.map((card) => (
             <li key={card.id} className="bank-item" {...dragProps(card)}>
               <button type="button" className="link-button" onClick={() => onOpen(card)}>
-                {card.platform && <PlatformIcon id={card.platform} />}<strong>{card.title}</strong>
+                <PlatformIcons ids={card.platforms} /><strong>{card.title}</strong>
               </button>
               <span className="card-meta"><span className="phase-label">{labelOf(PHASES, card.phase)}</span><TypeTags types={card.types} /></span>
             </li>
@@ -79,7 +79,7 @@ export function CalendarView({ ideas, onChange, onOpen }) {
                 <span className="day-number">{day.getDate()}</span>
                 {items.map((card) => (
                   <button key={card.id} type="button" className={`cal-item phase-${card.phase}`} onClick={() => onOpen(card)} {...dragProps(card)} title={`${card.title} (${labelOf(PHASES, card.phase)})`}>
-                    {card.platform && <PlatformIcon id={card.platform} size={13} />}<span>{card.title}</span>
+                    <PlatformIcons ids={card.platforms} size={13} /><span>{card.title}</span>
                   </button>
                 ))}
               </div>

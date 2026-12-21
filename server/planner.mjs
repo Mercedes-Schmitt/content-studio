@@ -1,12 +1,11 @@
 // The Content Planner's cards. Every save is checked and cleaned here, so a bad request can never store a malformed
 // card. (Where cards are kept is in cardStore.mjs.)
-import { CATEGORIES, EFFORTS, FOOTAGE, LIMITS, OLD_STAGE_TO_PHASE, PHASES, PILLARS, PLATFORMS, PRIORITIES as PRIORITY_LIST, TYPES, guessPlatform, ids } from '../shared/plannerFields.mjs'
+import { CATEGORIES, EFFORTS, FOOTAGE, LIMITS, OLD_STAGE_TO_PHASE, PHASES, PILLARS, PRIORITIES as PRIORITY_LIST, TYPES, ids, platformsFrom } from '../shared/plannerFields.mjs'
 
 export const PHASE_IDS = ids(PHASES)
 export const PRIORITIES = ids(PRIORITY_LIST)
 const TYPE_IDS = ids(TYPES)
 const CATEGORY_IDS = ids(CATEGORIES)
-const PLATFORM_IDS = ids(PLATFORMS)
 const PILLAR_IDS = ids(PILLARS)
 const FOOTAGE_IDS = ids(FOOTAGE)
 const EFFORT_IDS = ids(EFFORTS)
@@ -44,7 +43,7 @@ export function cleanCards(input) {
       Object.assign(card, {
         phase: PHASE_IDS.includes(raw.phase) ? raw.phase : OLD_STAGE_TO_PHASE[raw.stage] || 'concept',
         types: Array.isArray(raw.types) ? TYPE_IDS.filter((type) => raw.types.includes(type)) : [],
-        platform: PLATFORM_IDS.includes(raw.platform) ? raw.platform : raw.platform === undefined ? guessPlatform(raw.platforms) : '',
+        platforms: platformsFrom(raw),
         postDate: isDate(raw.postDate) ? raw.postDate : raw.postDate === undefined && isDate(raw.due) ? raw.due : '',
         ideaDate: isDate(raw.ideaDate) ? raw.ideaDate : isDate(String(raw.created || '').slice(0, 10)) ? String(raw.created).slice(0, 10) : '',
         inspiration: text(raw.inspiration, LIMITS.inspiration),

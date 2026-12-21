@@ -53,3 +53,9 @@ test('says how long ago something was, by calendar day', () => {
   assert.equal(daysAgo('2026-12-08T12:00:00', NOW), '7 days ago')
   assert.equal(daysAgo('not a date', NOW), '')
 })
+
+test('posted ideas are done, like scheduled ones: not counted as open or in the pipeline', () => {
+  const { content } = summarize([idea('a', { priority: 'high' }), idea('p', { priority: 'high', phase: 'posted' }), idea('s', { phase: 'scheduled' })], base)
+  assert.deepEqual(content.open, { high: 1, medium: 0, low: 0, total: 1 })
+  assert.deepEqual(content.pipeline, { concept: 1, script: 0, production: 0 })
+})

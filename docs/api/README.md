@@ -69,7 +69,7 @@ POST /api/v1/content-ideas
 Authorization: Bearer csk_...
 Content-Type: application/json
 
-{ "title": "What's in my bag: Japan edition", "destination": "Japan", "platform": "ig-reel", "footage_status": "not-filmed", "mode": "preview" }
+{ "title": "What's in my bag: Japan edition", "destination": "Japan", "platforms": ["ig-reel"], "footage_status": "not-filmed", "mode": "preview" }
 ```
 
 ```http
@@ -78,7 +78,7 @@ Authorization: Bearer csk_...
 Idempotency-Key: 6f1c2b7e-japan-bag
 Content-Type: application/json
 
-{ "title": "What's in my bag: Japan edition", "destination": "Japan", "platform": "ig-reel", "footage_status": "not-filmed",
+{ "title": "What's in my bag: Japan edition", "destination": "Japan", "platforms": ["ig-reel"], "footage_status": "not-filmed",
   "mode": "commit", "preview_token": "<from the preview>", "user_approved": true }
 ```
 
@@ -91,13 +91,23 @@ Content-Type: application/json
   "shot_list": [...] }` adds without replacing; anything already there is skipped, so a retry never adds it twice.
 - `preferred_hook` must be one of the idea's hooks (existing or added in the same update).
 - Setting `target_post_date` is only a plan: it never marks the idea scheduled or posts anything.
+- Platforms: an idea can be for none, one or several, as `"platforms": ["tiktok", "blog"]`. It's still one idea (one
+  phase, post date, caption, script and shot list) and is listed once. Add one without touching the others with
+  `"append": { "platforms": ["blog"] }`; send `"platforms": [...]` to replace the list, or `null` to clear it.
+  `GET /content-ideas?platform=blog` finds every idea that's for the blog, whatever else it's for.
+- The older single `"platform": "tiktok"` is still accepted (deprecated): on a create it means `"platforms":
+  ["tiktok"]`, on an update it adds that platform. It never removes one. Reads only return `platforms`.
+- Blog posts: platform `blog`. They go through the same phases (concept, script, production, scheduled, posted) and take the
+  same fields. On an idea only for the blog, `caption` holds the article draft and `script` the article outline (the
+  website shows them as "Article draft" and "Article outline"; `field_labels` in `GET /content-metadata` says so too).
 - Incremental sync: `GET /content-ideas?updated_since=2026-12-20T10:00:00Z&sort=updated&order=asc`.
 
 ## Duplicates and retries
 
-- A create whose title, destination and platform match an existing idea (ignoring case and spacing) is listed under
-  `possible_duplicates` in the preview and refused at commit (409) unless that idea has `"allow_duplicate": true` (for
-  example, a version for another platform) or is excluded.
+- A create whose title and destination match an existing idea (ignoring case and spacing; platforms don't count) is
+  listed under `possible_duplicates` in the preview and refused at commit (409) unless that idea has
+  `"allow_duplicate": true` or is excluded. To make an existing idea cover another platform, add the platform to it
+  instead (`append.platforms`).
 - `Idempotency-Key` (required to commit a create or series, optional for updates): repeating a request with the same key
   and body returns the first result (`"replayed": true`) instead of writing again; the same key with a different body
   is a 409.
@@ -117,6 +127,8 @@ conflict, 413 too large (256 KB), 429 rate limit, 500 server error, 503 not set 
    `npx wrangler secret put STUDIO_API_PREVIEW_SECRET` (and the same line in `.env` for local dev).
    Generate one with `openssl rand -base64 48`.
 3. **Deploy:** `npm run deploy`. Then create a token (above) and give it to the app.
+4. **Several platforms per idea (December 2026):** after deploying that change, run `supabase/studio-platforms.sql`
+   once. It only updates the duplicate check; existing platforms carry over without changing any idea.
 
 No service-role key is used: the Worker calls only the `studio_api_*` database functions with the public key and the
 integration token, and those functions do the checking.

@@ -1,4 +1,5 @@
 // The numbers on the home dashboard, worked out from the planner's cards. Plain functions so they can be tested.
+import { isDonePhase } from './plannerFields.mjs'
 
 const blankCounts = () => ({ high: 0, medium: 0, low: 0, total: 0 })
 
@@ -11,9 +12,9 @@ const count = (cards) => {
   return counts
 }
 
-// A content idea is open until it's Scheduled; an SEO to-do is open until it's ticked off. The same rules as the
-// Content Planner's "Where to pick up" and the SEO page.
-export const isOpenContent = (card) => card.kind === 'content' && card.phase !== 'scheduled'
+// A content idea is open until it's Scheduled or Posted; an SEO to-do is open until it's ticked off (the same rule as
+// the SEO page).
+export const isOpenContent = (card) => card.kind === 'content' && !isDonePhase(card.phase)
 export const isOpenSeo = (card) => card.kind === 'seo' && !card.done
 
 // When a to-do was finished: the moment it was ticked, or (for older ones) when it was last changed.
