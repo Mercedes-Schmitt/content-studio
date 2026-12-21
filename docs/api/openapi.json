@@ -3,7 +3,7 @@
   "info": {
     "title": "Content Studio API",
     "version": "1.0.0",
-    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas."
+    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas.\n\nAn idea can be for any number of platforms (platforms: a list of ids, e.g. [\"tiktok\", \"blog\"]); it is still one idea with one phase, post date, caption, script and shot list. The older single \"platform\" field is still accepted on writes (deprecated) and never removes a platform.\n\nBlog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata)."
   },
   "servers": [
     {
@@ -29,7 +29,7 @@
             "name": "platform",
             "in": "query",
             "required": false,
-            "description": "Comma-separated platform ids, or \"none\".",
+            "description": "Comma-separated platform ids, or \"none\" (no platforms). An idea matches if it is for any of them, and is listed once however many it has.",
             "schema": {
               "type": "string"
             }
@@ -182,7 +182,7 @@
             "name": "scheduled",
             "in": "query",
             "required": false,
-            "description": "true: only phase \"scheduled\"; false: everything else.",
+            "description": "true: nothing left to do (phase \"scheduled\" or \"posted\"); false: still being worked on. Use phase=scheduled or phase=posted for just one.",
             "schema": {
               "type": "string"
             }
@@ -239,7 +239,7 @@
             "name": "fields",
             "in": "query",
             "required": false,
-            "description": "Comma-separated subset of: rank, title, destination, series_id, platform, phase, priority, content_types, content_pillar, footage_status, estimated_effort, target_post_date, created_at, updated_at, version, has_hooks, has_caption, has_script, has_shot_list. id and ref are always returned.",
+            "description": "Comma-separated subset of: rank, title, destination, series_id, platforms, phase, priority, content_types, content_pillar, footage_status, estimated_effort, target_post_date, created_at, updated_at, version, has_hooks, has_caption, has_script, has_shot_list. id and ref are always returned.",
             "schema": {
               "type": "string"
             }
@@ -285,7 +285,7 @@
       "post": {
         "operationId": "createContentIdeas",
         "summary": "Create one idea, or up to 20 with { \"ideas\": [...] }. Preview first, then commit.",
-        "description": "Only title is required; other fields get the same defaults as Quick add on the website (phase concept, priority medium, no post date). The whole batch is validated first: if any idea is invalid, none are created. Likely duplicates (same title, destination and platform, ignoring case) are listed in the preview and block the commit unless that idea has allow_duplicate: true or is excluded.",
+        "description": "Only title is required; other fields get the same defaults as a new idea on the website (phase concept, priority medium, no post date). The whole batch is validated first: if any idea is invalid, none are created. Likely duplicates (same title and destination, ignoring case; platforms do not count) are listed in the preview and block the commit unless that idea has allow_duplicate: true or is excluded.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -362,13 +362,13 @@
                       },
                       "caption": {
                         "type": "string",
-                        "maxLength": 5000,
-                        "description": "Creative content."
+                        "maxLength": 50000,
+                        "description": "The post caption. On an idea only for the blog (platforms [\"blog\"]), the article draft (the website labels it \"Article draft\"). Creative content."
                       },
                       "script": {
                         "type": "string",
                         "maxLength": 50000,
-                        "description": "Creative content."
+                        "description": "The script or voice over. On an idea only for the blog, the article outline (the website labels it \"Article outline\"). Creative content."
                       },
                       "music": {
                         "type": "string",
@@ -438,15 +438,21 @@
                         "maxLength": 5000,
                         "description": "Creative content. Can also be added to with \"append\"."
                       },
-                      "platform": {
-                        "type": "string",
-                        "enum": [
-                          "tiktok",
-                          "ig-reel",
-                          "ig-post",
-                          "yt-short",
-                          "yt-long"
-                        ]
+                      "platforms": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "tiktok",
+                            "ig-reel",
+                            "ig-post",
+                            "yt-short",
+                            "yt-long",
+                            "blog"
+                          ]
+                        },
+                        "uniqueItems": true,
+                        "description": "Every platform the idea is for: none, one or several (each once). \"blog\" is an article on the blog. The idea still has one phase, post date, caption, script and shot list. Can also be added to with \"append\"."
                       },
                       "phase": {
                         "type": "string",
@@ -454,7 +460,8 @@
                           "concept",
                           "script",
                           "production",
-                          "scheduled"
+                          "scheduled",
+                          "posted"
                         ]
                       },
                       "priority": {
@@ -473,9 +480,26 @@
                         "type": "string",
                         "format": "date"
                       },
+                      "platform": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          "tiktok",
+                          "ig-reel",
+                          "ig-post",
+                          "yt-short",
+                          "yt-long",
+                          "blog",
+                          null
+                        ],
+                        "deprecated": true,
+                        "description": "Deprecated: use platforms. The same as \"platforms\": [\"this id\"]. Not allowed with platforms."
+                      },
                       "allow_duplicate": {
                         "type": "boolean",
-                        "description": "Create it even if an idea with the same title, destination and platform exists."
+                        "description": "Create it even if an idea with the same title and destination exists."
                       },
                       "mode": {
                         "type": "string",
@@ -573,13 +597,13 @@
                             },
                             "caption": {
                               "type": "string",
-                              "maxLength": 5000,
-                              "description": "Creative content."
+                              "maxLength": 50000,
+                              "description": "The post caption. On an idea only for the blog (platforms [\"blog\"]), the article draft (the website labels it \"Article draft\"). Creative content."
                             },
                             "script": {
                               "type": "string",
                               "maxLength": 50000,
-                              "description": "Creative content."
+                              "description": "The script or voice over. On an idea only for the blog, the article outline (the website labels it \"Article outline\"). Creative content."
                             },
                             "music": {
                               "type": "string",
@@ -649,15 +673,21 @@
                               "maxLength": 5000,
                               "description": "Creative content. Can also be added to with \"append\"."
                             },
-                            "platform": {
-                              "type": "string",
-                              "enum": [
-                                "tiktok",
-                                "ig-reel",
-                                "ig-post",
-                                "yt-short",
-                                "yt-long"
-                              ]
+                            "platforms": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "tiktok",
+                                  "ig-reel",
+                                  "ig-post",
+                                  "yt-short",
+                                  "yt-long",
+                                  "blog"
+                                ]
+                              },
+                              "uniqueItems": true,
+                              "description": "Every platform the idea is for: none, one or several (each once). \"blog\" is an article on the blog. The idea still has one phase, post date, caption, script and shot list. Can also be added to with \"append\"."
                             },
                             "phase": {
                               "type": "string",
@@ -665,7 +695,8 @@
                                 "concept",
                                 "script",
                                 "production",
-                                "scheduled"
+                                "scheduled",
+                                "posted"
                               ]
                             },
                             "priority": {
@@ -684,9 +715,26 @@
                               "type": "string",
                               "format": "date"
                             },
+                            "platform": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "enum": [
+                                "tiktok",
+                                "ig-reel",
+                                "ig-post",
+                                "yt-short",
+                                "yt-long",
+                                "blog",
+                                null
+                              ],
+                              "deprecated": true,
+                              "description": "Deprecated: use platforms. The same as \"platforms\": [\"this id\"]. Not allowed with platforms."
+                            },
                             "allow_duplicate": {
                               "type": "boolean",
-                              "description": "Create it even if an idea with the same title, destination and platform exists."
+                              "description": "Create it even if an idea with the same title and destination exists."
                             }
                           }
                         }
@@ -798,7 +846,7 @@
             "name": "fields",
             "in": "query",
             "required": false,
-            "description": "Only these fields (comma-separated): title, inspiration, destination, series_id, content_pillar, estimated_effort, hooks, preferred_hook, caption, script, music, content_types, footage_status, shot_list, notes, platform, phase, priority, target_post_date, idea_date.",
+            "description": "Only these fields (comma-separated): title, inspiration, destination, series_id, content_pillar, estimated_effort, hooks, preferred_hook, caption, script, music, content_types, footage_status, shot_list, notes, platforms, phase, priority, target_post_date, idea_date.",
             "schema": {
               "type": "string"
             }
@@ -838,7 +886,7 @@
       "patch": {
         "operationId": "updateContentIdea",
         "summary": "Change some fields of an idea. Preview first, then commit.",
-        "description": "Only the fields sent change. A field sent at the top level replaces the current value (null clears it); \"append\" adds hooks, notes or shot list items without replacing what is there, and skips anything already present, so retries are safe. expected_version (from GET) is required: if the idea changed since, the update is refused with 409. Changing target_post_date does not mean the post is scheduled on any platform.",
+        "description": "Only the fields sent change. A field sent at the top level replaces the current value (null clears it); \"append\" adds hooks, notes, shot list items or platforms without replacing what is there, and skips anything already present, so retries are safe. expected_version (from GET) is required: if the idea changed since, the update is refused with 409. Changing target_post_date does not mean the post is scheduled on any platform.",
         "parameters": [
           {
             "name": "Idempotency-Key",
@@ -973,13 +1021,13 @@
                     "oneOf": [
                       {
                         "type": "string",
-                        "maxLength": 5000
+                        "maxLength": 50000
                       },
                       {
                         "type": "null"
                       }
                     ],
-                    "description": "Creative content. null clears it."
+                    "description": "The post caption. On an idea only for the blog (platforms [\"blog\"]), the article draft (the website labels it \"Article draft\"). Creative content. null clears it."
                   },
                   "script": {
                     "oneOf": [
@@ -991,7 +1039,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "Creative content. null clears it."
+                    "description": "The script or voice over. On an idea only for the blog, the article outline (the website labels it \"Article outline\"). Creative content. null clears it."
                   },
                   "music": {
                     "oneOf": [
@@ -1098,23 +1146,28 @@
                     ],
                     "description": "Creative content. Can also be added to with \"append\". null clears it."
                   },
-                  "platform": {
+                  "platforms": {
                     "oneOf": [
                       {
-                        "type": "string",
-                        "enum": [
-                          "tiktok",
-                          "ig-reel",
-                          "ig-post",
-                          "yt-short",
-                          "yt-long"
-                        ]
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "tiktok",
+                            "ig-reel",
+                            "ig-post",
+                            "yt-short",
+                            "yt-long",
+                            "blog"
+                          ]
+                        },
+                        "uniqueItems": true
                       },
                       {
                         "type": "null"
                       }
                     ],
-                    "description": "null clears it."
+                    "description": "Every platform the idea is for: none, one or several (each once). \"blog\" is an article on the blog. The idea still has one phase, post date, caption, script and shot list. Can also be added to with \"append\". null clears it."
                   },
                   "phase": {
                     "type": "string",
@@ -1122,7 +1175,8 @@
                       "concept",
                       "script",
                       "production",
-                      "scheduled"
+                      "scheduled",
+                      "posted"
                     ]
                   },
                   "priority": {
@@ -1156,6 +1210,19 @@
                       }
                     ],
                     "description": "null clears it."
+                  },
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "tiktok",
+                      "ig-reel",
+                      "ig-post",
+                      "yt-short",
+                      "yt-long",
+                      "blog"
+                    ],
+                    "deprecated": true,
+                    "description": "Deprecated: use platforms or append.platforms. Adds this platform (never removes one). Not allowed with platforms."
                   },
                   "append": {
                     "type": "object",
@@ -1204,6 +1271,21 @@
                       "notes": {
                         "type": "string",
                         "description": "Added as a new paragraph."
+                      },
+                      "platforms": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "tiktok",
+                            "ig-reel",
+                            "ig-post",
+                            "yt-short",
+                            "yt-long",
+                            "blog"
+                          ]
+                        },
+                        "uniqueItems": true
                       }
                     }
                   },
@@ -1618,15 +1700,20 @@
             "type": "string",
             "description": "A series id from GET /api/v1/content-metadata."
           },
-          "platform": {
-            "type": "string",
-            "enum": [
-              "tiktok",
-              "ig-reel",
-              "ig-post",
-              "yt-short",
-              "yt-long"
-            ]
+          "platforms": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "tiktok",
+                "ig-reel",
+                "ig-post",
+                "yt-short",
+                "yt-long",
+                "blog"
+              ]
+            },
+            "uniqueItems": true
           },
           "phase": {
             "type": "string",
@@ -1634,7 +1721,8 @@
               "concept",
               "script",
               "production",
-              "scheduled"
+              "scheduled",
+              "posted"
             ]
           },
           "priority": {
@@ -1885,7 +1973,7 @@
                   "string",
                   "null"
                 ],
-                "maxLength": 5000
+                "maxLength": 50000
               },
               "script": {
                 "type": [
@@ -1990,19 +2078,20 @@
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "platform": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "enum": [
-                  "tiktok",
-                  "ig-reel",
-                  "ig-post",
-                  "yt-short",
-                  "yt-long",
-                  null
-                ]
+              "platforms": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "tiktok",
+                    "ig-reel",
+                    "ig-post",
+                    "yt-short",
+                    "yt-long",
+                    "blog"
+                  ]
+                },
+                "uniqueItems": true
               },
               "phase": {
                 "type": [
@@ -2014,6 +2103,7 @@
                   "script",
                   "production",
                   "scheduled",
+                  "posted",
                   null
                 ]
               },
@@ -2160,15 +2250,20 @@
                       "type": "string",
                       "description": "A series id from GET /api/v1/content-metadata."
                     },
-                    "platform": {
-                      "type": "string",
-                      "enum": [
-                        "tiktok",
-                        "ig-reel",
-                        "ig-post",
-                        "yt-short",
-                        "yt-long"
-                      ]
+                    "platforms": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "tiktok",
+                          "ig-reel",
+                          "ig-post",
+                          "yt-short",
+                          "yt-long",
+                          "blog"
+                        ]
+                      },
+                      "uniqueItems": true
                     },
                     "phase": {
                       "type": "string",
@@ -2176,7 +2271,8 @@
                         "concept",
                         "script",
                         "production",
-                        "scheduled"
+                        "scheduled",
+                        "posted"
                       ]
                     },
                     "priority": {
@@ -2490,6 +2586,7 @@
           "content_pillars",
           "footage_statuses",
           "estimated_efforts",
+          "field_labels",
           "limits",
           "series",
           "destinations"
@@ -2623,6 +2720,26 @@
                   "type": "string"
                 },
                 "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "field_labels": {
+            "type": "object",
+            "description": "By platform id: the names the website shows for caption and script on that platform's ideas, e.g. blog → Article draft / Article outline. Platforms not listed use Caption / Script.",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "caption",
+                "script"
+              ],
+              "properties": {
+                "caption": {
+                  "type": "string"
+                },
+                "script": {
                   "type": "string"
                 }
               }

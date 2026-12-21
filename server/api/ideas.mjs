@@ -2,7 +2,7 @@
 // new idea, and working out an update. Nothing here talks to the database, so all of it is unit-tested directly.
 import { cleanCards } from '../planner.mjs'
 import { IDEA_DEFAULTS, EXTRA_DEFAULTS, RANK_STEP, bottomRank, matchesSearch, rankNumbers, seriesNameProblem } from '../../shared/ideaBank.mjs'
-import { PRIORITIES } from '../../shared/plannerFields.mjs'
+import { PRIORITIES, isDonePhase } from '../../shared/plannerFields.mjs'
 import { ApiError, FIELD, IDEA_FIELDS, PROTECTED_FIELDS, SUMMARY_FIELDS, checkValue, dedupe, dupKey, fieldError, norm } from './fields.mjs'
 
 export const MAX_BATCH = 20
@@ -33,7 +33,7 @@ export function findIdea(rows, idOrRef) {
 
 // ---- Listing --------------------------------------------------------------------------------------------------
 
-const ENUM_FILTERS = { platform: 'platform', phase: 'phase', priority: 'priority', content_type: 'content_types', content_pillar: 'content_pillar', footage_status: 'footage_status', estimated_effort: 'estimated_effort' }
+const ENUM_FILTERS = { platform: 'platforms', phase: 'phase', priority: 'priority', content_type: 'content_types', content_pillar: 'content_pillar', footage_status: 'footage_status', estimated_effort: 'estimated_effort' }
 const DATE_FILTERS = ['post_date_from', 'post_date_to', 'created_from', 'created_to', 'updated_from', 'updated_to']
 const OTHER_PARAMS = ['q', 'ref', 'destination', 'series_id', 'scheduled', 'sort', 'order', 'limit', 'cursor', 'include_total', 'fields', 'updated_since']
 export const LIST_PARAMS = [...Object.keys(ENUM_FILTERS), ...DATE_FILTERS, ...OTHER_PARAMS]
@@ -100,15 +100,17 @@ export function matchesListQuery(row, query, seriesNames) {
   if (query.q && !matchesSearch({ ...card, ref: row.ref }, query.q, seriesNames)) return false
   if (query.destination && norm(card.destination) !== norm(query.destination)) return false
   if (query.seriesId && (card.seriesId || 'none') !== query.seriesId) return false
-  const value = { platform: card.platform || 'none', phase: card.phase, priority: card.priority, content_pillar: card.pillar, footage_status: card.footage, estimated_effort: card.effort }
+  const value = { phase: card.phase, priority: card.priority, content_pillar: card.pillar, footage_status: card.footage, estimated_effort: card.effort }
   for (const [param, wanted] of Object.entries(query.enums)) {
-    if (param === 'content_type' ? !wanted.some((type) => card.types.includes(type)) : !wanted.includes(value[param])) return false
+    // Lists (an idea's platforms and content types) match if they have any of the values asked for.
+    if (param === 'platform') { if (!wanted.some((id) => (id === 'none' ? !card.platforms.length : card.platforms.includes(id)))) return false } else if (param === 'content_type' ? !wanted.some((type) => card.types.includes(type)) : !wanted.includes(value[param])) return false
   }
   const { dates } = query
   if (!inRange(card.postDate, dates.post_date_from, dates.post_date_to)) return false
   if (!inRange(row.createdAt, dates.created_from, dates.created_to)) return false
   if (!inRange(row.updatedAt, dates.updated_from, dates.updated_to)) return false
-  if (query.scheduled !== null && (card.phase === 'scheduled') !== query.scheduled) return false
+  // scheduled=true: nothing left to do (Scheduled or Posted); false: still being worked on. phase= picks one exactly.
+  if (query.scheduled !== null && isDonePhase(card.phase) !== query.scheduled) return false
   return true
 }
 
@@ -137,6 +139,24 @@ export function listIdeas(rows, query, seriesNames) {
 const CONTROL = ['mode', 'preview_token', 'user_approved', 'exclude']
 
 /** Rejects system fields and unknown fields in an idea, with the path of each. */
+// Before an idea could be for several platforms it had one, sent as "platform". Apps built then still send it, so
+// it's still accepted, and it never takes a platform away: creating with "platform": "x" gives platforms ["x"], and an
+// update with it adds that platform (as append.platforms would). Sending it with platforms is refused.
+const PLATFORM_HELP = 'platform (one id) is the older way to send platforms; send "platforms": [ ... ] instead.'
+function withoutOldPlatform(input, path, errors, { update = false } = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || !('platform' in input)) return input
+  const { platform, ...rest } = input
+  const appendHasIt = update && rest.append && typeof rest.append === 'object' && 'platforms' in rest.append
+  if ('platforms' in input || appendHasIt) { errors.push(fieldError(`${path}platform`, 'conflicting_fields', `Send platforms or platform, not both. ${PLATFORM_HELP}`)); return rest }
+  if (update && platform === null) { errors.push(fieldError(`${path}platform`, 'invalid_value', `To clear platforms send "platforms": null. ${PLATFORM_HELP}`)); return rest }
+  if (platform !== null && (typeof platform !== 'string' || !FIELD.platforms.values.includes(platform))) {
+    errors.push(fieldError(`${path}platform`, 'invalid_value', `platform must be one of: ${FIELD.platforms.values.join(', ')}.`))
+    return rest
+  }
+  if (!update) return { ...rest, platforms: platform === null ? [] : [platform] }
+  return { ...rest, append: { ...(rest.append && typeof rest.append === 'object' && !Array.isArray(rest.append) ? rest.append : {}), platforms: [platform] } }
+}
+
 function checkKeys(input, path, allowed) {
   const errors = []
   for (const key of Object.keys(input)) {
@@ -152,7 +172,7 @@ const context = (rows, newId) => ({ seriesIds: new Set(rows.filter((row) => row.
 
 /**
  * Works out the ideas a create request would add. body: one idea, or { ideas: [...] } (at most 20). Only title is
- * required; everything else gets the same defaults as Quick add. Nothing is assigned that wasn't asked for (no post
+ * required; everything else gets the same defaults as a new idea on the website. Nothing is assigned that wasn't asked for (no post
  * date, never "scheduled" unless sent). Returns proposals with any likely duplicates. Throws ApiError(400) if any idea
  * in the batch is invalid, so a batch is never partly created.
  */
@@ -168,8 +188,9 @@ export function planCreate(body, rows, { newId, today, now, exclude = [] }) {
   const ctx = context(rows, newId)
   const errors = []
   const proposals = []
-  inputs.forEach((input, index) => {
+  inputs.forEach((sent, index) => {
     const path = batch ? `ideas[${index}].` : ''
+    const input = withoutOldPlatform(sent, path, errors)
     if (!input || typeof input !== 'object' || Array.isArray(input)) { errors.push(fieldError(`${path}`.replace(/\.$/, '') || 'body', 'invalid_type', 'Each idea must be an object.')); return }
     const keyErrors = checkKeys(input, path, [...IDEA_FIELDS.map((field) => field.name), 'allow_duplicate'])
     errors.push(...keyErrors)
@@ -187,7 +208,7 @@ export function planCreate(body, rows, { newId, today, now, exclude = [] }) {
   })
   if (errors.length) throw new ApiError(400, 'validation_failed', 'Some ideas aren’t valid, so none were created.', errors)
 
-  // Likely duplicates: an existing idea, or an earlier one in the same batch, with the same title, destination and platform.
+  // Likely duplicates: an existing idea, or an earlier one in the same batch, with the same title and destination.
   const existing = ideasOf(rows)
   const kept = proposals.filter((proposal) => !exclude.includes(proposal.change_id))
   // New ideas join the bottom of the backlog, in the order sent.
@@ -214,7 +235,9 @@ const APPENDABLE = IDEA_FIELDS.filter((field) => field.append).map((field) => fi
  */
 export function planUpdate(body, row, rows, { newId, now, exclude = [] }) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'invalid_request', 'Send the changes as a JSON object.')
-  const errors = checkKeys(body, '', [...IDEA_FIELDS.map((field) => field.name), 'expected_version', 'append', ...CONTROL])
+  const aliasErrors = []
+  body = withoutOldPlatform(body, '', aliasErrors, { update: true })
+  const errors = [...aliasErrors, ...checkKeys(body, '', [...IDEA_FIELDS.map((field) => field.name), 'expected_version', 'append', ...CONTROL])]
   if (!Number.isInteger(body.expected_version)) errors.push(fieldError('expected_version', 'required', 'Send the version you last read (GET the idea to see it), so newer changes are never overwritten.'))
   const append = body.append ?? {}
   if (typeof append !== 'object' || Array.isArray(append)) errors.push(fieldError('append', 'invalid_type', 'append must be an object.'))
@@ -253,6 +276,18 @@ export function planUpdate(body, row, rows, { newId, now, exclude = [] }) {
         if (result.value.length > added.length) skipped.push({ field: 'append.hooks', reason: 'already_there', items: result.value.filter((hook) => known.has(norm(hook))) })
         if (card.hooks.length + added.length > FIELD.hooks.maxItems) errors.push(fieldError('append.hooks', 'too_many', `An idea can have at most ${FIELD.hooks.maxItems} hooks; it has ${card.hooks.length}.`))
         else if (added.length) { card.hooks = [...card.hooks, ...added]; changes.push({ change_id: 'append.hooks', field: 'hooks', action: 'append', added }) }
+      }
+    }
+    if ('platforms' in append && !isOff('append.platforms')) {
+      const result = checkValue(FIELD.platforms, append.platforms, 'append.platforms', ctx)
+      if (result.error) errors.push(result.error)
+      else {
+        const added = result.value.filter((id) => !card.platforms.includes(id))
+        if (result.value.length > added.length) skipped.push({ field: 'append.platforms', reason: 'already_there', items: result.value.filter((id) => card.platforms.includes(id)) })
+        if (added.length) {
+          card.platforms = FIELD.platforms.values.filter((id) => card.platforms.includes(id) || added.includes(id))
+          changes.push({ change_id: 'append.platforms', field: 'platforms', action: 'append', added })
+        }
       }
     }
     if ('notes' in append && !isOff('append.notes')) {

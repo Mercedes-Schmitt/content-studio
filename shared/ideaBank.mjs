@@ -1,12 +1,12 @@
 // The idea bank's rules: search, filters, the quick-filter counts, what an idea needs next, and series housekeeping.
 // Plain functions with no page code, so they can be tested on their own.
-import { FOOTAGE, PHASES, labelOf } from './plannerFields.mjs'
+import { FOOTAGE, PHASES, PLATFORMS, isDonePhase, labelOf } from './plannerFields.mjs'
 
 const RANK = { high: 0, medium: 1, low: 2 }
-const isOpen = (card) => card.phase !== 'scheduled'
+const isOpen = (card) => !isDonePhase(card.phase)
 
 // The three quick filters above the list. "To film" and "To edit" go by the footage status you set on an idea, so an
-// idea only shows up there once it has one. Scheduled ideas are done, so they're never in either.
+// idea only shows up there once it has one. Scheduled and posted ideas are done, so they're never in either.
 export const QUICK_FILTERS = [
   { id: 'all', label: 'All ideas', test: () => true },
   { id: 'film', label: 'To film', test: (card) => isOpen(card) && ['not-filmed', 'partial'].includes(card.footage) },
@@ -17,7 +17,7 @@ export const quickCounts = (cards) => Object.fromEntries(QUICK_FILTERS.map((filt
 
 // What the idea needs next, shown on its card: filming or editing when the footage status says so, otherwise its phase.
 export function nextAction(card) {
-  if (!isOpen(card)) return { id: 'scheduled', label: 'Scheduled' }
+  if (!isOpen(card)) return { id: card.phase, label: labelOf(PHASES, card.phase) }
   if (card.footage === 'not-filmed') return { id: 'film', label: 'To film' }
   if (card.footage === 'partial') return { id: 'film', label: 'Finish filming' }
   if (card.footage === 'filmed' || card.footage === 'not-required') return { id: 'edit', label: 'To edit' }
@@ -41,7 +41,8 @@ export const NONE = 'none'
 export function matchesFilters(card, filters) {
   if (filters.priority && card.priority !== filters.priority) return false
   if (filters.phase && card.phase !== filters.phase) return false
-  if (filters.platform && (card.platform || NONE) !== filters.platform) return false
+  // An idea is for any number of platforms: it matches if it's for the one chosen ("none": no platform yet).
+  if (filters.platform && !(filters.platform === NONE ? !card.platforms?.length : card.platforms?.includes(filters.platform))) return false
   if (filters.series && (card.seriesId || NONE) !== filters.series) return false
   if (filters.pillar && card.pillar !== filters.pillar) return false
   return true
@@ -104,9 +105,9 @@ export function withoutSeries(cards, seriesId, stamp) {
 
 // ---- The idea page ---------------------------------------------------------------------------------------------
 
-// What a new idea starts with (Quick add, the New idea page and the API): only the title is needed.
+// What a new idea starts with (the New idea page, Paste a list and the API): only the title is needed.
 export const IDEA_DEFAULTS = {
-  kind: 'content', phase: 'concept', priority: 'medium', types: [], platform: '', postDate: '',
+  kind: 'content', phase: 'concept', priority: 'medium', types: [], platforms: [], postDate: '',
   inspiration: '', hooks: [], caption: '', music: '', script: '', notes: '',
 }
 
@@ -129,7 +130,7 @@ export function finishedIdea(draft) {
 }
 
 const EDITABLE = ['title', 'inspiration', 'destination', 'seriesId', 'pillar', 'effort', 'hooks', 'preferredHook', 'caption', 'script', 'music',
-  'types', 'footage', 'shots', 'notes', 'platform', 'phase', 'priority', 'postDate', 'ideaDate']
+  'types', 'footage', 'shots', 'notes', 'platforms', 'phase', 'priority', 'postDate', 'ideaDate']
 
 /** Whether the page has changes that haven't been saved, comparing what would be saved with what was loaded. */
 export function hasUnsavedChanges(draft, saved) {
@@ -209,4 +210,18 @@ export function rankBelow(ideas, card) {
   const order = rankOrder(ideas)
   const after = order[order.findIndex((other) => other.id === card.id) + 1]
   return after && hasRank(after) ? (card.rank + after.rank) / 2 : card.rank + RANK_STEP
+}
+
+// ---- The board ------------------------------------------------------------------------------------------------
+
+/**
+ * Where a card ends up when dragged from one swimlane (platform) to another: that platform is swapped for the new
+ * one; its other platforms stay. Dropping it in a lane it's already in, or in its own lane, only changes the phase.
+ * "No platform yet" is the lane with id ''.
+ */
+export function movedPlatforms(platforms, fromLane, toLane) {
+  if (fromLane === toLane || (toLane && platforms.includes(toLane))) return platforms
+  const next = new Set(platforms.filter((id) => id !== fromLane))
+  if (toLane) next.add(toLane)
+  return PLATFORMS.map((platform) => platform.id).filter((id) => next.has(id))
 }

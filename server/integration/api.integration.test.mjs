@@ -119,7 +119,7 @@ test('a signed-in account that is not a studio admin gets nothing from the datab
   assert.notEqual((await asStranger('studio_save_cards', { p_save: [{ card: { id: 'x', kind: 'content', title: 'Hi' } }], p_remove: [] })).status, 200)
 })
 
-test('title-only create gets the Quick add defaults and a reference; preview changes nothing', async () => {
+test('title-only create gets the same defaults as a new idea on the website and a reference; preview changes nothing', async () => {
   const { call, approve, cardCount } = await setup()
   const preview = await call('/api/v1/content-ideas', { method: 'POST', body: { title: 'What’s in my bag — Japan edition' } })
   assert.equal(preview.status, 200)
@@ -206,19 +206,20 @@ test('retrying a create with the same key returns the first result; a different 
 
 test('likely duplicates are flagged and blocked unless approved or excluded', async () => {
   const { approve, call } = await setup()
-  await approve('/api/v1/content-ideas', 'POST', { title: 'Hawker guide', destination: 'Singapore', platform: 'ig-reel' })
-  const preview = await call('/api/v1/content-ideas', { method: 'POST', body: { ideas: [{ title: '  hawker   GUIDE ', destination: 'singapore', platform: 'ig-reel' }, { title: 'Hawker guide', destination: 'Singapore', platform: 'tiktok' }] } })
+  await approve('/api/v1/content-ideas', 'POST', { title: 'Hawker guide', destination: 'Singapore', platforms: ['ig-reel'] })
+  const preview = await call('/api/v1/content-ideas', { method: 'POST', body: { ideas: [{ title: '  hawker   GUIDE ', destination: 'singapore', platforms: ['ig-reel'] }, { title: 'Hawker guide', destination: 'Singapore', platforms: ['tiktok'] }] } })
   assert.equal(preview.body.ideas[0].possible_duplicates[0].ref, 'IDEA-001')
-  assert.equal(preview.body.ideas[1].possible_duplicates, undefined) // another platform is a different post
+  // Other platforms don't make it a different idea any more: add the platform to the existing idea instead.
+  assert.equal(preview.body.ideas[1].possible_duplicates[0].ref, 'IDEA-001')
 
-  const blocked = await approve('/api/v1/content-ideas', 'POST', { title: 'Hawker guide', destination: 'Singapore', platform: 'ig-reel' })
+  const blocked = await approve('/api/v1/content-ideas', 'POST', { title: 'Hawker guide', destination: 'Singapore', platforms: ['tiktok'] })
   assert.equal(blocked.commit.status, 409)
   assert.equal(blocked.commit.body.error.code, 'duplicate')
 
-  const allowed = await approve('/api/v1/content-ideas', 'POST', { title: 'Hawker guide', destination: 'Singapore', platform: 'ig-reel', allow_duplicate: true })
+  const allowed = await approve('/api/v1/content-ideas', 'POST', { title: 'Hawker guide', destination: 'Singapore', platforms: ['ig-reel'], allow_duplicate: true })
   assert.equal(allowed.commit.status, 201)
 
-  const partial = await approve('/api/v1/content-ideas', 'POST', { ideas: [{ title: 'Hawker guide', destination: 'Singapore', platform: 'ig-reel' }, { title: 'Brand new' }] }, { extra: { exclude: ['0'] } })
+  const partial = await approve('/api/v1/content-ideas', 'POST', { ideas: [{ title: 'Hawker guide', destination: 'Singapore', platforms: ['ig-reel'] }, { title: 'Brand new' }] }, { extra: { exclude: ['0'] } })
   assert.equal(partial.commit.status, 201)
   assert.deepEqual(partial.commit.body.created.map((c) => c.title), ['Brand new'])
 })
@@ -340,10 +341,11 @@ test('ideas created through the API show up on the website with all their detail
   assert.equal(series.commit.status, 201)
   conforms('/api/v1/series', 'post', 201, series.commit.body)
   const seriesId = series.commit.body.series.id
-  await approve('/api/v1/content-ideas', 'POST', { title: 'Nikko', series_id: seriesId, platform: 'tiktok', footage_status: 'not-filmed', hooks: ['One', 'Two'], preferred_hook: 'Two', shot_list: ['Bridge'] })
+  await approve('/api/v1/content-ideas', 'POST', { title: 'Nikko', series_id: seriesId, platforms: ['tiktok', 'yt-long'], footage_status: 'not-filmed', hooks: ['One', 'Two'], preferred_hook: 'Two', shot_list: ['Bridge'] })
   const card = (await site('/api/planner')).body.cards.find((c) => c.title === 'Nikko')
   assert.equal(card.seriesId, seriesId)
   assert.equal(card.footage, 'not-filmed')
+  assert.deepEqual(card.platforms, ['tiktok', 'yt-long'])
   assert.equal(card.preferredHook, 'Two')
   assert.equal(card.shots[0].text, 'Bridge')
   assert.match(card.ref, /^IDEA-/)
@@ -376,8 +378,8 @@ test('series: an existing name (any case) returns the existing series instead of
 test('listing: compact summaries, filters, search, reference lookup, sorting and stable pages', async () => {
   const { approve, call } = await setup()
   await approve('/api/v1/content-ideas', 'POST', { ideas: [
-    { title: 'Kyoto temples', destination: 'Kyoto', platform: 'tiktok', priority: 'high', script: 'Long script…', target_post_date: '2027-01-05' },
-    { title: 'Osaka food', destination: 'Osaka', platform: 'ig-reel', footage_status: 'filmed', caption: 'Yum' },
+    { title: 'Kyoto temples', destination: 'Kyoto', platforms: ['tiktok'], priority: 'high', script: 'Long script…', target_post_date: '2027-01-05' },
+    { title: 'Osaka food', destination: 'Osaka', platforms: ['ig-reel'], footage_status: 'filmed', caption: 'Yum' },
     { title: 'Published one', destination: 'Kyoto', phase: 'scheduled', target_post_date: '2026-12-01' },
     ...Array.from({ length: 12 }, (_, i) => ({ title: `Filler ${String(i).padStart(2, '0')}` })),
   ] })
@@ -487,4 +489,178 @@ test('rank: new ideas join the bottom, the API shows the same rank # as the webs
   // Rank isn't something the API can set.
   const refused = await call('/api/v1/content-ideas/' + third.ref, { method: 'PATCH', body: { expected_version: 2, rank: 9 } })
   assert.equal(refused.body.error.details[0].code, 'protected_field')
+})
+
+test('blog: create, get, filter, update and schedule a blog idea, and the website sees it', async () => {
+  const { approve, call, site } = await setup()
+  const meta = await call('/api/v1/content-metadata')
+  conforms('/api/v1/content-metadata', 'get', 200, meta.body)
+  assert.ok(meta.body.platforms.some((p) => p.id === 'blog'))
+  assert.deepEqual(meta.body.field_labels.blog, { caption: 'Article draft', script: 'Article outline' })
+
+  const train = await approve('/api/v1/series', 'POST', { name: 'Japan by train' })
+  const seriesId = train.commit.body.series.id
+  const created = await approve('/api/v1/content-ideas', 'POST', { ideas: [
+    { title: 'Japan rail pass: is it worth it?', platforms: ['blog'], destination: 'Japan', series_id: seriesId, priority: 'high', estimated_effort: 'high', content_pillar: 'practical', notes: 'Check 2027 prices', script: '1. Prices\n2. Routes' },
+    { title: 'Japan rail pass reel', platforms: ['tiktok'], destination: 'Japan', allow_duplicate: true },
+  ] })
+  assert.equal(created.commit.status, 201)
+  const ref = created.commit.body.created[0].ref
+
+  // Retrieve: every field as sent, with the series named.
+  let idea = (await call(`/api/v1/content-ideas/${ref}`)).body
+  conforms('/api/v1/content-ideas/{id}', 'get', 200, idea)
+  assert.deepEqual(idea.publishing.platforms, ['blog'])
+  assert.equal(idea.publishing.phase, 'concept')
+  assert.deepEqual(idea.concept.series, { id: seriesId, name: 'Japan by train' })
+  assert.deepEqual([idea.concept.destination, idea.concept.content_pillar, idea.concept.estimated_effort, idea.publishing.priority, idea.production.notes, idea.creative.script],
+    ['Japan', 'practical', 'high', 'high', 'Check 2027 prices', '1. Prices\n2. Routes'])
+
+  // Filter: only the blog idea; it's in the ranked list like the rest.
+  const blogs = await call('/api/v1/content-ideas?platform=blog&sort=rank')
+  conforms('/api/v1/content-ideas', 'get', 200, blogs.body)
+  assert.deepEqual(blogs.body.items.map((item) => [item.ref, item.platforms, item.rank]), [[ref, ['blog'], 1]])
+  assert.equal((await call('/api/v1/content-ideas?platform=blog,tiktok')).body.items.length, 2)
+
+  // Update through the writing phases with a full-length article draft.
+  const article = 'A long article. '.repeat(2500).trim() // ~40,000 characters
+  const drafted = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, phase: 'script', caption: article })
+  assert.equal(drafted.commit.status, 200)
+  const produced = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 2, phase: 'production', append: { notes: 'Photos picked' } })
+  assert.equal(produced.commit.status, 200)
+
+  // Schedule: phase scheduled with a target date; the scheduled filter and date range find it.
+  const scheduled = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 3, phase: 'scheduled', target_post_date: '2027-02-01' })
+  assert.equal(scheduled.commit.status, 200)
+  idea = (await call(`/api/v1/content-ideas/${ref}`)).body
+  assert.deepEqual([idea.publishing.phase, idea.publishing.target_post_date, idea.creative.caption.length], ['scheduled', '2027-02-01', article.length])
+  assert.deepEqual((await call('/api/v1/content-ideas?platform=blog&scheduled=true&post_date_from=2027-02-01&post_date_to=2027-02-28')).body.items.map((item) => item.ref), [ref])
+  assert.equal((await call('/api/v1/content-ideas?platform=blog&scheduled=false')).body.items.length, 0)
+
+  // The website gets the same idea (whole article included) and can save it back unchanged.
+  const card = (await site('/api/planner')).body.cards.find((c) => c.ref === ref)
+  assert.deepEqual([card.platforms, card.phase, card.postDate, card.caption.length], [['blog'], 'scheduled', '2027-02-01', article.length])
+  const saved = await site('/api/planner', { method: 'PUT', body: { save: [{ ...card, priority: 'medium' }], remove: [] } })
+  assert.equal(saved.status, 200)
+  assert.equal(saved.body.cards.find((c) => c.ref === ref).caption.length, article.length)
+})
+
+test('several platforms: create, get, filter (listed once), update with preview and approval, and the website agrees', async () => {
+  const { approve, call, site, cardCount } = await setup()
+  const created = await approve('/api/v1/content-ideas', 'POST', { ideas: [
+    { title: 'Penang street food', destination: 'Penang', platforms: ['blog', 'tiktok', 'ig-reel'] },
+    { title: 'Langkawi cable car', platforms: ['yt-short'] },
+    { title: 'No platform yet' },
+  ] })
+  assert.equal(created.commit.status, 201)
+  conforms('/api/v1/content-ideas', 'post', 201, created.commit.body)
+  conforms('/api/v1/content-ideas', 'post', 200, created.preview.body)
+  assert.deepEqual(created.preview.body.ideas[0].proposed.platforms, ['tiktok', 'ig-reel', 'blog'])
+  const ref = created.commit.body.created[0].ref
+
+  const idea = (await call(`/api/v1/content-ideas/${ref}`)).body
+  conforms('/api/v1/content-ideas/{id}', 'get', 200, idea)
+  assert.deepEqual(idea.publishing.platforms, ['tiktok', 'ig-reel', 'blog'])
+  assert.equal('platform' in idea.publishing, false)
+
+  // Any of the platforms asked for; the idea comes back once, at its one rank.
+  const list = await call('/api/v1/content-ideas?platform=tiktok,ig-reel,blog&sort=rank&include_total=true')
+  conforms('/api/v1/content-ideas', 'get', 200, list.body)
+  assert.deepEqual(list.body.items.map((item) => [item.ref, item.rank]), [[ref, 1]])
+  for (const platform of ['tiktok', 'ig-reel', 'blog']) assert.deepEqual((await call(`/api/v1/content-ideas?platform=${platform}`)).body.items.map((item) => item.ref), [ref])
+  assert.deepEqual((await call('/api/v1/content-ideas?platform=none')).body.items.map((item) => item.title), ['No platform yet'])
+  assert.equal((await call('/api/v1/content-ideas?sort=rank')).body.items.length, 3)
+
+  // Updates still need a preview and approval.
+  const unapproved = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 1, append: { platforms: ['yt-long'] }, mode: 'commit' } })
+  assert.notEqual(unapproved.status, 200)
+  assert.deepEqual((await call(`/api/v1/content-ideas/${ref}`)).body.publishing.platforms, ['tiktok', 'ig-reel', 'blog'])
+
+  const added = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, append: { platforms: ['yt-long', 'blog'] } })
+  conforms('/api/v1/content-ideas/{id}', 'patch', 200, added.preview.body)
+  assert.deepEqual(added.preview.body.changes.map((c) => [c.change_id, c.added]), [['append.platforms', ['yt-long']]])
+  assert.equal(added.commit.status, 200)
+  const replaced = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 2, platforms: ['blog'], phase: 'scheduled', target_post_date: '2027-03-01' })
+  assert.equal(replaced.commit.status, 200)
+  assert.deepEqual(replaced.preview.body.changes.find((c) => c.field === 'platforms').current, ['tiktok', 'ig-reel', 'yt-long', 'blog'])
+  const cleared = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 3, platforms: null })
+  assert.equal(cleared.commit.status, 200)
+  assert.deepEqual((await call(`/api/v1/content-ideas/${ref}`)).body.publishing.platforms, [])
+
+  // The website sees the list, saves a new one, and the API reads it back.
+  const card = (await site('/api/planner')).body.cards.find((c) => c.ref === ref)
+  assert.deepEqual(card.platforms, [])
+  const saved = await site('/api/planner', { method: 'PUT', body: { save: [{ ...card, platforms: ['ig-post', 'blog'] }], remove: [] } })
+  assert.equal(saved.status, 200)
+  assert.deepEqual((await call(`/api/v1/content-ideas/${ref}`)).body.publishing.platforms, ['ig-post', 'blog'])
+  assert.equal(await cardCount(), 3)
+})
+
+test('migration: ideas saved with a single platform keep it everywhere, and are saved in the new shape when next changed', async () => {
+  const before = `insert into public.studio_cards (id, data) values
+    ('one', '{"id":"one","kind":"content","title":"Saved with one","platform":"ig-reel","created":"2026-11-01T00:00:00Z"}'),
+    ('none', '{"id":"none","kind":"content","title":"Saved with none","platform":"","created":"2026-11-02T00:00:00Z"}'),
+    ('text', '{"id":"text","kind":"content","title":"Free text","platforms":["TikTok"],"created":"2026-11-03T00:00:00Z"}')`
+  const { fake, approve, call, site } = await setup({ before })
+  const byTitle = async () => Object.fromEntries((await call('/api/v1/content-ideas?fields=title,platforms')).body.items.map((item) => [item.title, item.platforms ?? []]))
+  assert.deepEqual(await byTitle(), { 'Saved with one': ['ig-reel'], 'Saved with none': [], 'Free text': ['tiktok'] })
+  assert.deepEqual((await call('/api/v1/content-ideas?platform=ig-reel')).body.items.map((item) => item.title), ['Saved with one'])
+  const cards = Object.fromEntries((await site('/api/planner')).body.cards.map((card) => [card.title, card.platforms]))
+  assert.deepEqual(cards, { 'Saved with one': ['ig-reel'], 'Saved with none': [], 'Free text': ['tiktok'] })
+
+  // Reading changes nothing stored; the next change saves the new shape.
+  const stored = async (id) => (await fake.sql(`select data from studio_cards where id = '${id}'`)).rows[0].data
+  assert.equal((await stored('one')).platform, 'ig-reel')
+  const ref = (await call('/api/v1/content-ideas?ref=IDEA-001')).body.items[0].ref
+  const update = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, append: { platforms: ['blog'] } })
+  assert.equal(update.commit.status, 200)
+  const data = await stored('one')
+  assert.deepEqual(data.platforms, ['ig-reel', 'blog'])
+  assert.equal('platform' in data, false)
+})
+
+test('backward compatibility: an older client sending "platform" still creates and updates ideas, through preview and approval', async () => {
+  const { approve, call } = await setup()
+  const created = await approve('/api/v1/content-ideas', 'POST', { title: 'Old connector idea', platform: 'tiktok' })
+  assert.equal(created.commit.status, 201)
+  const ref = created.commit.body.created[0].ref
+  assert.deepEqual((await call(`/api/v1/content-ideas/${ref}`)).body.publishing.platforms, ['tiktok'])
+  const updated = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, platform: 'blog' })
+  assert.equal(updated.commit.status, 200)
+  assert.deepEqual((await call(`/api/v1/content-ideas/${ref}`)).body.publishing.platforms, ['tiktok', 'blog'])
+  const both = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 2, platform: 'blog', platforms: ['blog'] } })
+  assert.equal(both.status, 400)
+  assert.equal(both.body.error.details[0].code, 'conflicting_fields')
+  conforms('/api/v1/content-ideas/{id}', 'patch', 400, both.body)
+})
+
+test('the database duplicate check ignores platforms, also after updating an existing database with studio-platforms.sql', async () => {
+  const fresh = await createFakeSupabase()
+  const key = async (fake, data) => (await fake.sql(`select public.studio_dup_key('${JSON.stringify(data)}'::jsonb) as k`)).rows[0].k
+  assert.equal(await key(fresh, { title: ' Hawker  Guide', destination: 'Singapore', platforms: ['tiktok'] }), 'hawker guide|singapore')
+  // An existing database still has the old function until studio-platforms.sql is run.
+  const old = await createFakeSupabase()
+  await old.sql(`create or replace function public.studio_dup_key(p_data jsonb) returns text language sql immutable set search_path = public as $$ select public.studio_norm(p_data->>'title') || '|' || public.studio_norm(p_data->>'destination') || '|' || coalesce(p_data->>'platform', '') $$`)
+  assert.equal(await key(old, { title: 'A', destination: 'B', platform: 'tiktok' }), 'a|b|tiktok')
+  await old.db.exec(readFileSync(new URL('../../supabase/studio-platforms.sql', import.meta.url), 'utf8'))
+  assert.equal(await key(old, { title: 'A', destination: 'B', platform: 'tiktok' }), 'a|b')
+})
+
+test('posted: an idea moves from scheduled to posted with preview and approval, and the website and filters agree', async () => {
+  const { approve, call, site } = await setup()
+  const created = await approve('/api/v1/content-ideas', 'POST', { title: 'Batu Caves at sunrise', platforms: ['tiktok'], phase: 'scheduled', target_post_date: '2027-01-15' })
+  const ref = created.commit.body.created[0].ref
+  const posted = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, phase: 'posted' })
+  conforms('/api/v1/content-ideas/{id}', 'patch', 200, posted.preview.body)
+  assert.deepEqual(posted.preview.body.changes.map((c) => [c.field, c.current, c.proposed]), [['phase', 'scheduled', 'posted']])
+  assert.equal(posted.commit.status, 200)
+  const idea = (await call(`/api/v1/content-ideas/${ref}`)).body
+  conforms('/api/v1/content-ideas/{id}', 'get', 200, idea)
+  assert.equal(idea.publishing.phase, 'posted')
+  assert.deepEqual((await call('/api/v1/content-ideas?phase=posted')).body.items.map((item) => item.ref), [ref])
+  assert.deepEqual((await call('/api/v1/content-ideas?scheduled=true')).body.items.map((item) => item.ref), [ref])
+  assert.equal((await call('/api/v1/content-ideas?scheduled=false')).body.items.length, 0)
+  const meta = await call('/api/v1/content-metadata')
+  assert.ok(meta.body.phases.some((phase) => phase.id === 'posted'))
+  assert.equal((await site('/api/planner')).body.cards.find((card) => card.ref === ref).phase, 'posted')
 })

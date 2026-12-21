@@ -2,7 +2,7 @@
 // preview tokens and error handling. The database-backed behaviour is in server/integration.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FIELD, checkValue, dupKey, summary } from './fields.mjs'
+import { FIELD, checkValue, dupKey, metadataValues, summary } from './fields.mjs'
 import { findIdea, listIdeas, parseListQuery, planCreate, planSeries, planUpdate } from './ideas.mjs'
 import { canonical, modeOf, operationOf, signPreview, verifyCommit } from './preview.mjs'
 import { handleApi, localToday } from './handler.mjs'
@@ -11,15 +11,16 @@ let n = 0
 const newId = () => `new-${++n}`
 const NOW = '2026-12-20T10:00:00.000Z'
 const row = (card, extra = {}) => ({
-  card: { kind: 'content', title: 'Idea', phase: 'concept', priority: 'medium', types: [], platform: '', postDate: '', ideaDate: '', inspiration: '', hooks: [], caption: '', music: '', script: '', notes: '', destination: '', seriesId: '', pillar: '', footage: '', effort: '', preferredHook: '', shots: [], ...card },
+  card: { kind: 'content', title: 'Idea', phase: 'concept', priority: 'medium', types: [], platforms: [], postDate: '', ideaDate: '', inspiration: '', hooks: [], caption: '', music: '', script: '', notes: '', destination: '', seriesId: '', pillar: '', footage: '', effort: '', preferredHook: '', shots: [], ...card },
   ref: extra.ref ?? null, version: extra.version ?? 1, createdAt: extra.createdAt ?? NOW, updatedAt: extra.updatedAt ?? NOW,
 })
 const series = (id, title) => ({ card: { id, kind: 'series', title }, ref: null, version: 1, createdAt: NOW, updatedAt: NOW })
 const opts = { newId, today: '2026-12-20', now: NOW }
 
 test('values are checked against the same lists and limits as the website', () => {
-  assert.deepEqual(checkValue(FIELD.platform, 'ig-reel', 'platform'), { value: 'ig-reel' })
-  assert.equal(checkValue(FIELD.platform, 'instagram_reel', 'platform').error.code, 'invalid_value')
+  assert.deepEqual(checkValue(FIELD.platforms, ['ig-reel'], 'platforms'), { value: ['ig-reel'] })
+  assert.equal(checkValue(FIELD.platforms, ['instagram_reel'], 'platforms').error.code, 'invalid_value')
+  assert.equal(checkValue(FIELD.platforms, 'ig-reel', 'platforms').error.code, 'invalid_value') // must be a list
   assert.equal(checkValue(FIELD.title, '   ', 'title').error.code, 'required')
   assert.equal(checkValue(FIELD.title, 'x'.repeat(201), 'title').error.code, 'too_long')
   assert.equal(checkValue(FIELD.title, 42, 'title').error.code, 'invalid_type')
@@ -33,7 +34,7 @@ test('values are checked against the same lists and limits as the website', () =
   assert.deepEqual(checkValue(FIELD.shot_list, ['Wide shot', { text: 'Close', done: true }], 'shot_list', { newId }).value.map((s) => [s.text, s.done]), [['Wide shot', false], ['Close', true]])
 })
 
-test('title-only create uses Quick add defaults and assigns nothing else', () => {
+test('title-only create uses the same defaults as a new idea on the website and assigns nothing else', () => {
   const { proposals } = planCreate({ title: '  Japan bag  ' }, [], opts)
   const { card } = proposals[0]
   assert.equal(card.title, 'Japan bag')
@@ -58,13 +59,13 @@ test('create rejects missing titles, unknown and system fields, and reports ever
   assert.equal(planCreate({ title: 'x', series_id: 's1' }, [series('s1', 'Japan')], opts).proposals[0].card.seriesId, 's1')
 })
 
-test('possible duplicates: same title, destination and platform, ignoring case and spacing, also within a batch', () => {
-  const rows = [row({ id: 'a', title: 'Hawker Guide', destination: 'Singapore', platform: 'ig-reel' }, { ref: 'IDEA-007' })]
-  const plan = planCreate({ ideas: [{ title: 'hawker  guide', destination: ' singapore', platform: 'ig-reel' }, { title: 'New', destination: 'Bali' }, { title: 'new', destination: 'bali' }] }, rows, opts)
+test('possible duplicates: same title and destination, ignoring case, spacing and platforms, also within a batch', () => {
+  const rows = [row({ id: 'a', title: 'Hawker Guide', destination: 'Singapore', platforms: ['ig-reel'] }, { ref: 'IDEA-007' })]
+  const plan = planCreate({ ideas: [{ title: 'hawker  guide', destination: ' singapore', platforms: ['tiktok', 'blog'] }, { title: 'New', destination: 'Bali' }, { title: 'new', destination: 'bali' }] }, rows, opts)
   assert.deepEqual(plan.proposals[0].duplicates.map((d) => d.ref), ['IDEA-007'])
   assert.deepEqual(plan.proposals[1].duplicates, [])
   assert.deepEqual(plan.proposals[2].duplicates.map((d) => d.change_id), ['1'])
-  assert.equal(dupKey({ title: ' A  B ', destination: 'X', platform: '' }), 'a b|x|')
+  assert.equal(dupKey({ title: ' A  B ', destination: 'X', platforms: ['tiktok'] }), 'a b|x')
 })
 
 test('an update changes only what was sent and describes each change', () => {
@@ -135,9 +136,9 @@ test('list parameters are checked, and filters combine', () => {
     return true
   })
   const rows = [
-    row({ id: 'a', title: 'Kyoto night', destination: 'Kyoto', platform: 'tiktok', types: ['ugc'] }, { ref: 'IDEA-001' }),
-    row({ id: 'b', title: 'Kyoto day', destination: 'Kyoto', platform: '', phase: 'scheduled' }, { ref: 'IDEA-002' }),
-    row({ id: 'c', title: 'Osaka', destination: 'Osaka', platform: 'tiktok' }, { ref: 'IDEA-003' }),
+    row({ id: 'a', title: 'Kyoto night', destination: 'Kyoto', platforms: ['tiktok'], types: ['ugc'] }, { ref: 'IDEA-001' }),
+    row({ id: 'b', title: 'Kyoto day', destination: 'Kyoto', platforms: [], phase: 'scheduled' }, { ref: 'IDEA-002' }),
+    row({ id: 'c', title: 'Osaka', destination: 'Osaka', platforms: ['tiktok', 'blog'] }, { ref: 'IDEA-003' }),
   ]
   const ids = (qs) => listIdeas(rows, parseListQuery(new URLSearchParams(qs)), {}).items.map((r) => r.card.id).sort()
   assert.deepEqual(ids('destination=KYOTO&platform=tiktok'), ['a'])
@@ -205,4 +206,97 @@ test('the API answers with JSON errors and never reaches the database without a 
 test('a new idea’s date is today where the owner lives', () => {
   assert.equal(localToday('Asia/Singapore', new Date('2026-12-20T17:00:00Z')), '2026-12-21')
   assert.equal(localToday('Not/AZone', new Date('2026-12-20T17:00:00Z')), '2026-12-20')
+})
+
+test('blog: an accepted platform, created with every field a blog idea uses, and found by the platform filter', () => {
+  assert.deepEqual(checkValue(FIELD.platforms, ['blog'], 'platforms'), { value: ['blog'] })
+  assert.equal(checkValue(FIELD.platforms, ['Blog'], 'platforms').error.code, 'invalid_value')
+  // A full article fits in caption (the article draft), which is as long as the script field.
+  assert.deepEqual(checkValue(FIELD.caption, 'x'.repeat(50000), 'caption'), { value: 'x'.repeat(50000) })
+  assert.equal(checkValue(FIELD.caption, 'x'.repeat(50001), 'caption').error.code, 'too_long')
+
+  const s = series('s1', 'Japan by train')
+  const { proposals } = planCreate({
+    title: 'Japan rail pass: is it worth it?', platforms: ['blog'], destination: 'Japan', series_id: 's1', content_pillar: 'practical', estimated_effort: 'high',
+    priority: 'high', notes: 'Price check in January', script: '1. Prices\n2. Routes', caption: 'Full article…', target_post_date: '2027-02-01', phase: 'script',
+  }, [s], opts)
+  const { card } = proposals[0]
+  assert.deepEqual(
+    [card.platforms, card.destination, card.seriesId, card.pillar, card.effort, card.priority, card.notes, card.script, card.caption, card.postDate, card.phase],
+    [['blog'], 'Japan', 's1', 'practical', 'high', 'high', 'Price check in January', '1. Prices\n2. Routes', 'Full article…', '2027-02-01', 'script'],
+  )
+
+  const rows = [row({ id: 'a', platforms: ['blog'] }), row({ id: 'b', platforms: ['tiktok'] }), row({ id: 'c', platforms: ['blog'], phase: 'scheduled' })]
+  const ids = (qs) => listIdeas(rows, parseListQuery(new URLSearchParams(qs)), {}).items.map((r) => r.card.id).sort()
+  assert.deepEqual(ids('platform=blog'), ['a', 'c'])
+  assert.deepEqual(ids('platform=blog,tiktok&scheduled=false'), ['a', 'b'])
+})
+
+test('blog: metadata lists the platform and the names its caption and script go by', () => {
+  const meta = metadataValues()
+  assert.deepEqual(meta.platforms.find((p) => p.id === 'blog'), { id: 'blog', label: 'Blog' })
+  assert.deepEqual(meta.field_labels, { blog: { caption: 'Article draft', script: 'Article outline' } })
+  assert.equal(meta.limits.caption.max_length, 50000)
+})
+
+test('platforms: none, one or several, stored once each in a fixed order; a filter finds an idea for any of them, once', () => {
+  const { proposals } = planCreate({ ideas: [{ title: 'Many', platforms: ['blog', 'tiktok', 'blog'] }, { title: 'None', platforms: [] }, { title: 'Unset' }] }, [], opts)
+  assert.deepEqual(proposals.map((p) => p.card.platforms), [['tiktok', 'blog'], [], []])
+
+  const rows = [row({ id: 'a', platforms: ['tiktok', 'ig-reel', 'blog'] }), row({ id: 'b', platforms: ['blog'] }), row({ id: 'c', platforms: [] })]
+  const ids = (qs) => listIdeas(rows, parseListQuery(new URLSearchParams(qs)), {}).items.map((r) => r.card.id)
+  assert.deepEqual(ids('platform=tiktok,blog'), ['a', 'b']) // a once, even though it matches both
+  assert.equal(ids('platform=tiktok,ig-reel,blog').filter((id) => id === 'a').length, 1)
+  assert.deepEqual(ids('platform=none'), ['c'])
+  assert.deepEqual(summary(rows[0]).platforms, ['tiktok', 'ig-reel', 'blog'])
+  assert.equal(summary(rows[2]).platforms, undefined) // empty lists are left out of summaries
+})
+
+test('platforms: replace, clear, and append (which adds without removing and skips what is there)', () => {
+  const idea = row({ id: 'a', platforms: ['tiktok'] }, { ref: 'IDEA-001' })
+  const replaced = planUpdate({ expected_version: 1, platforms: ['blog', 'ig-post'] }, idea, [idea], opts)
+  assert.deepEqual(replaced.card.platforms, ['ig-post', 'blog'])
+  assert.deepEqual(replaced.changes.map((c) => [c.field, c.action]), [['platforms', 'replace']])
+
+  const cleared = planUpdate({ expected_version: 1, platforms: null }, idea, [idea], opts)
+  assert.deepEqual([cleared.card.platforms, cleared.changes[0].action], [[], 'clear'])
+
+  const appended = planUpdate({ expected_version: 1, append: { platforms: ['blog', 'tiktok'] } }, idea, [idea], opts)
+  assert.deepEqual(appended.card.platforms, ['tiktok', 'blog'])
+  assert.deepEqual(appended.changes, [{ change_id: 'append.platforms', field: 'platforms', action: 'append', added: ['blog'] }])
+  assert.deepEqual(appended.skipped, [{ field: 'append.platforms', reason: 'already_there', items: ['tiktok'] }])
+
+  assert.throws(() => planUpdate({ expected_version: 1, append: { platforms: ['myspace'] } }, idea, [idea], opts), (e) => e.details[0].field === 'append.platforms')
+  assert.throws(() => planUpdate({ expected_version: 1, platforms: ['blog'], append: { platforms: ['tiktok'] } }, idea, [idea], opts), (e) => e.details[0].code === 'set_and_append')
+})
+
+test('backward compatibility: the older single "platform" still works and never removes a platform', () => {
+  // Create: the same as a list of one; null means none.
+  const { proposals } = planCreate({ ideas: [{ title: 'Old app', platform: 'ig-reel' }, { title: 'Old app, none', platform: null }] }, [], opts)
+  assert.deepEqual(proposals.map((p) => p.card.platforms), [['ig-reel'], []])
+
+  // Update: adds the platform, keeping the others.
+  const idea = row({ id: 'a', platforms: ['tiktok', 'blog'] }, { ref: 'IDEA-001' })
+  const added = planUpdate({ expected_version: 1, platform: 'ig-post' }, idea, [idea], opts)
+  assert.deepEqual(added.card.platforms, ['tiktok', 'ig-post', 'blog'])
+  assert.equal(added.changes[0].change_id, 'append.platforms')
+  assert.deepEqual(planUpdate({ expected_version: 1, platform: 'blog' }, idea, [idea], opts).changes, []) // already there
+
+  const problem = (fn) => { try { fn(); return null } catch (error) { return error.details.map((d) => `${d.field}:${d.code}`) } }
+  assert.deepEqual(problem(() => planUpdate({ expected_version: 1, platform: null }, idea, [idea], opts)), ['platform:invalid_value'])
+  assert.deepEqual(problem(() => planUpdate({ expected_version: 1, platform: 'blog', platforms: ['blog'] }, idea, [idea], opts)), ['platform:conflicting_fields'])
+  assert.deepEqual(problem(() => planUpdate({ expected_version: 1, platform: 'blog', append: { platforms: ['tiktok'] } }, idea, [idea], opts)), ['platform:conflicting_fields'])
+  assert.deepEqual(problem(() => planCreate({ title: 'x', platform: 'myspace' }, [], opts)), ['platform:invalid_value'])
+  assert.deepEqual(problem(() => planCreate({ title: 'x', platform: 'blog', platforms: ['blog'] }, [], opts)), ['platform:conflicting_fields'])
+})
+
+test('posted: accepted as a phase, listed in metadata, and counted as done by the scheduled filter', () => {
+  assert.deepEqual(checkValue(FIELD.phase, 'posted', 'phase'), { value: 'posted' })
+  assert.deepEqual(metadataValues().phases.at(-1), { id: 'posted', label: 'Posted' })
+  const rows = [row({ id: 'a', phase: 'production' }), row({ id: 'b', phase: 'scheduled' }), row({ id: 'c', phase: 'posted' })]
+  const ids = (qs) => listIdeas(rows, parseListQuery(new URLSearchParams(qs)), {}).items.map((r) => r.card.id).sort()
+  assert.deepEqual(ids('phase=posted'), ['c'])
+  assert.deepEqual(ids('phase=scheduled'), ['b'])
+  assert.deepEqual(ids('scheduled=true'), ['b', 'c'])
+  assert.deepEqual(ids('scheduled=false'), ['a'])
 })

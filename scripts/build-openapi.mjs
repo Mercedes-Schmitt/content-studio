@@ -28,9 +28,21 @@ function valueSchema(field) {
     default: throw new Error(field.type)
   }
 }
+// What a field holds when that isn't obvious from its name.
+const FIELD_NOTES = {
+  platforms: 'Every platform the idea is for: none, one or several (each once). "blog" is an article on the blog. The idea still has one phase, post date, caption, script and shot list.',
+  caption: 'The post caption. On an idea only for the blog (platforms ["blog"]), the article draft (the website labels it "Article draft").',
+  script: 'The script or voice over. On an idea only for the blog, the article outline (the website labels it "Article outline").',
+}
+// The single "platform" from before ideas could have several, still accepted from older apps.
+const OLD_PLATFORM = (update) => ({
+  type: update ? 'string' : ['string', 'null'], enum: [...IDEA_FIELDS.find((f) => f.name === 'platforms').values, ...(update ? [] : [null])], deprecated: true,
+  description: update ? 'Deprecated: use platforms or append.platforms. Adds this platform (never removes one). Not allowed with platforms.' : 'Deprecated: use platforms. The same as "platforms": ["this id"]. Not allowed with platforms.',
+})
 const inputProperties = (clearing) => Object.fromEntries(IDEA_FIELDS.map((field) => {
   const schema = valueSchema(field)
   const description = [
+    FIELD_NOTES[field.name],
     field.creative && 'Creative content.',
     field.append && 'Can also be added to with "append".',
     clearing && field.clearable !== false && 'null clears it.',
@@ -81,7 +93,7 @@ const LIST_PARAM_DOCS = {
   ref: 'Exact reference, e.g. IDEA-012 (any case).',
   destination: 'Exact destination, ignoring case.',
   series_id: 'A series id, or "none" for ideas without a series.',
-  platform: 'Comma-separated platform ids, or "none".',
+  platform: 'Comma-separated platform ids, or "none" (no platforms). An idea matches if it is for any of them, and is listed once however many it has.',
   phase: 'Comma-separated phase ids.',
   priority: 'Comma-separated priority ids.',
   content_type: 'Ideas with any of these comma-separated content types.',
@@ -95,7 +107,7 @@ const LIST_PARAM_DOCS = {
   updated_from: 'Updated on or after (use for incremental sync).',
   updated_since: 'Same as updated_from.',
   updated_to: 'Updated on or before.',
-  scheduled: 'true: only phase "scheduled"; false: everything else.',
+  scheduled: 'true: nothing left to do (phase "scheduled" or "posted"); false: still being worked on. Use phase=scheduled or phase=posted for just one.',
   sort: 'rank (your backlog order, 1 first), created, updated (default), post_date or priority.',
   order: 'asc or desc (default desc; asc for rank, priority and post_date).',
   limit: `Page size, 1-${MAX_PAGE_SIZE} (default ${PAGE_SIZE}).`,
@@ -107,7 +119,7 @@ const LIST_PARAM_DOCS = {
 export function buildSpec() {
   const missing = LIST_PARAMS.filter((name) => !LIST_PARAM_DOCS[name])
   if (missing.length) throw new Error(`Document these list parameters: ${missing.join(', ')}`)
-  const ideaInput = { type: 'object', additionalProperties: false, required: ['title'], properties: { ...inputProperties(false), allow_duplicate: { type: 'boolean', description: 'Create it even if an idea with the same title, destination and platform exists.' } } }
+  const ideaInput = { type: 'object', additionalProperties: false, required: ['title'], properties: { ...inputProperties(false), platform: OLD_PLATFORM(false), allow_duplicate: { type: 'boolean', description: 'Create it even if an idea with the same title and destination exists.' } } }
   const changeSchema = {
     type: 'object', additionalProperties: false, required: ['change_id', 'field', 'action'],
     properties: {
@@ -134,6 +146,8 @@ export function buildSpec() {
         'Not supported: deleting ideas, renaming or deleting series, publishing to social media.',
         `Requests are limited to ${MAX_BODY / 1024} KB and 120 per minute per credential.`,
         'Optional text fields left empty are omitted from list summaries and null in full ideas.',
+        'An idea can be for any number of platforms (platforms: a list of ids, e.g. ["tiktok", "blog"]); it is still one idea with one phase, post date, caption, script and shot list. The older single "platform" field is still accepted on writes (deprecated) and never removes a platform.',
+        'Blog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata).',
       ].join('\n\n'),
     },
     servers: [{ url: 'https://content.actuallyonmymind.com' }, { url: 'http://127.0.0.1:5300', description: 'Local development' }],
@@ -148,7 +162,7 @@ export function buildSpec() {
         post: {
           operationId: 'createContentIdeas',
           summary: `Create one idea, or up to ${MAX_BATCH} with { "ideas": [...] }. Preview first, then commit.`,
-          description: 'Only title is required; other fields get the same defaults as Quick add on the website (phase concept, priority medium, no post date). The whole batch is validated first: if any idea is invalid, none are created. Likely duplicates (same title, destination and platform, ignoring case) are listed in the preview and block the commit unless that idea has allow_duplicate: true or is excluded.',
+          description: 'Only title is required; other fields get the same defaults as a new idea on the website (phase concept, priority medium, no post date). The whole batch is validated first: if any idea is invalid, none are created. Likely duplicates (same title and destination, ignoring case; platforms do not count) are listed in the preview and block the commit unless that idea has allow_duplicate: true or is excluded.',
           parameters: [idempotencyHeader(true)],
           requestBody: { required: true, content: { 'application/json': { schema: { oneOf: [
             { ...ideaInput, properties: { ...ideaInput.properties, ...CONTROL } },
@@ -170,13 +184,14 @@ export function buildSpec() {
         },
         patch: {
           operationId: 'updateContentIdea', summary: 'Change some fields of an idea. Preview first, then commit.',
-          description: 'Only the fields sent change. A field sent at the top level replaces the current value (null clears it); "append" adds hooks, notes or shot list items without replacing what is there, and skips anything already present, so retries are safe. expected_version (from GET) is required: if the idea changed since, the update is refused with 409. Changing target_post_date does not mean the post is scheduled on any platform.',
+          description: 'Only the fields sent change. A field sent at the top level replaces the current value (null clears it); "append" adds hooks, notes, shot list items or platforms without replacing what is there, and skips anything already present, so retries are safe. expected_version (from GET) is required: if the idea changed since, the update is refused with 409. Changing target_post_date does not mean the post is scheduled on any platform.',
           parameters: [idempotencyHeader(false)],
           requestBody: { required: true, content: { 'application/json': { schema: {
             type: 'object', additionalProperties: false, required: ['expected_version'],
             properties: {
               expected_version: { type: 'integer', description: 'The version you last read.' },
               ...inputProperties(true),
+              platform: OLD_PLATFORM(true),
               append: { type: 'object', additionalProperties: false, properties: Object.fromEntries(IDEA_FIELDS.filter((f) => f.append).map((f) => [f.name, f.name === 'notes' ? { type: 'string', description: 'Added as a new paragraph.' } : valueSchema(f)])) },
               ...CONTROL,
             },
@@ -244,9 +259,10 @@ export function buildSpec() {
         },
         Metadata: {
           type: 'object', additionalProperties: false,
-          required: ['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts', 'limits', 'series', 'destinations'],
+          required: ['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts', 'field_labels', 'limits', 'series', 'destinations'],
           properties: {
             ...Object.fromEntries(['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts'].map((name) => [name, { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'label'], properties: { id: { type: 'string' }, label: { type: 'string' } } } }])),
+            field_labels: { type: 'object', description: 'By platform id: the names the website shows for caption and script on that platform\'s ideas, e.g. blog → Article draft / Article outline. Platforms not listed use Caption / Script.', additionalProperties: { type: 'object', additionalProperties: false, required: ['caption', 'script'], properties: { caption: { type: 'string' }, script: { type: 'string' } } } },
             limits: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { max_length: { type: 'integer' }, max_items: { type: 'integer' } } } },
             series: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' } } } },
             destinations: { type: 'array', items: { type: 'string' } },

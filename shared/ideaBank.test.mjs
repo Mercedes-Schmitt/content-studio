@@ -5,7 +5,7 @@ import {
   seriesNameProblem, seriesOf, shotProgress, withoutSeries,
 } from './ideaBank.mjs'
 
-const idea = (fields) => ({ kind: 'content', title: 'Idea', phase: 'concept', priority: 'medium', hooks: [], types: [], platform: '', postDate: '', ideaDate: '', ...fields })
+const idea = (fields) => ({ kind: 'content', title: 'Idea', phase: 'concept', priority: 'medium', hooks: [], types: [], platforms: [], postDate: '', ideaDate: '', ...fields })
 
 test('To film and To edit count open ideas by their footage status; scheduled and unset ones count only in All', () => {
   const cards = [
@@ -42,7 +42,7 @@ test('search matches every word across title, destination, series name and hooks
 
 test('filters narrow the list, and the quick-filter counts come from what the filters leave', () => {
   const cards = [
-    idea({ id: 'a', priority: 'high', footage: 'not-filmed', platform: 'tiktok' }),
+    idea({ id: 'a', priority: 'high', footage: 'not-filmed', platforms: ['tiktok'] }),
     idea({ id: 'b', priority: 'low', footage: 'not-filmed' }),
     idea({ id: 'c', priority: 'high', footage: 'filmed', seriesId: 's' }),
   ]
@@ -166,4 +166,52 @@ test('many moves in a row keep a clean order', () => {
     assert.equal(new Set(cards.map((c) => c.rank)).size, 6)
   }
   assert.equal(ids(cards).length, 6)
+})
+
+test('blog ideas filter and rank like any other idea, and their writing fields have article names', async () => {
+  const { writingLabel, PLATFORMS } = await import('./plannerFields.mjs')
+  assert.ok(PLATFORMS.some((p) => p.id === 'blog'))
+  const cards = [idea({ id: 'a', platforms: ['blog'], rank: 2000 }), idea({ id: 'b', platforms: ['tiktok'], rank: 1000 }), idea({ id: 'c', platforms: ['tiktok', 'blog'], rank: 3000 })]
+  assert.deepEqual(bankView(cards, { filters: { ...BLANK_FILTERS, platform: 'blog' } }).rows.map((c) => c.id), ['a', 'c'])
+  assert.deepEqual(bankView(cards, {}).rows.map((c) => c.id), ['b', 'a', 'c'])
+  assert.equal(writingLabel(['blog'], 'script'), 'Article outline')
+  assert.equal(writingLabel(['tiktok', 'blog'], 'script'), 'Script') // one caption and script for several platforms
+  assert.equal(writingLabel('blog', 'caption'), 'Article draft')
+  assert.equal(writingLabel('tiktok', 'caption'), 'Caption')
+  assert.equal(writingLabel('', 'script'), 'Script')
+})
+
+test('an idea for several platforms is one backlog row; the platform filter finds it under each, and "none" finds ideas without one', async () => {
+  const cards = [idea({ id: 'multi', platforms: ['tiktok', 'ig-reel', 'blog'], rank: 1000 }), idea({ id: 'reel', platforms: ['ig-reel'], rank: 2000 }), idea({ id: 'bare', rank: 3000 })]
+  assert.deepEqual(bankView(cards, {}).rows.map((c) => c.id), ['multi', 'reel', 'bare'])
+  for (const platform of ['tiktok', 'ig-reel', 'blog']) assert.ok(bankView(cards, { filters: { ...BLANK_FILTERS, platform } }).rows.some((c) => c.id === 'multi'), platform)
+  assert.deepEqual(bankView(cards, { filters: { ...BLANK_FILTERS, platform: 'ig-reel' } }).rows.map((c) => c.id), ['multi', 'reel'])
+  assert.deepEqual(bankView(cards, { filters: { ...BLANK_FILTERS, platform: 'none' } }).rows.map((c) => c.id), ['bare'])
+  assert.deepEqual(bankView(cards, { filters: { ...BLANK_FILTERS, platform: 'yt-long' } }).rows, [])
+})
+
+test('board: dragging to another platform lane swaps that platform and keeps the rest', async () => {
+  const { movedPlatforms } = await import('./ideaBank.mjs')
+  const platforms = ['tiktok', 'blog']
+  assert.deepEqual(movedPlatforms(platforms, 'tiktok', 'ig-reel'), ['ig-reel', 'blog'])
+  assert.equal(movedPlatforms(platforms, 'tiktok', 'tiktok'), platforms) // same lane: phase only
+  assert.equal(movedPlatforms(platforms, 'tiktok', 'blog'), platforms) // already in that lane: nothing lost
+  assert.deepEqual(movedPlatforms(platforms, 'blog', ''), ['tiktok']) // to "No platform yet": removes that one
+  assert.deepEqual(movedPlatforms([], '', 'yt-short'), ['yt-short'])
+})
+
+test('the idea page counts a change of platforms as unsaved', () => {
+  assert.equal(hasUnsavedChanges(idea({ platforms: ['tiktok', 'blog'] }), idea({ platforms: ['tiktok'] })), true)
+  assert.equal(hasUnsavedChanges(idea({ platforms: ['tiktok'] }), idea({ platforms: ['tiktok'] })), false)
+})
+
+test('posted: a phase after scheduled; posted ideas are done, so they are never To film or To edit', async () => {
+  const { PHASES, isDonePhase } = await import('./plannerFields.mjs')
+  assert.deepEqual(PHASES.map((p) => p.id), ['concept', 'script', 'production', 'scheduled', 'posted'])
+  assert.deepEqual(['concept', 'scheduled', 'posted'].map(isDonePhase), [false, true, true])
+  const cards = [idea({ id: 'p', phase: 'posted', footage: 'not-filmed' }), idea({ id: 'f', footage: 'not-filmed' }), idea({ id: 'e', phase: 'posted', footage: 'filmed' })]
+  assert.deepEqual(quickCounts(cards), { all: 3, film: 1, edit: 0 })
+  assert.deepEqual(nextAction(cards[0]), { id: 'posted', label: 'Posted' })
+  assert.deepEqual(nextAction(idea({ phase: 'scheduled', footage: 'filmed' })), { id: 'scheduled', label: 'Scheduled' })
+  assert.deepEqual(bankView(cards, { filters: { ...BLANK_FILTERS, phase: 'posted' } }).rows.map((c) => c.id).sort(), ['e', 'p'])
 })

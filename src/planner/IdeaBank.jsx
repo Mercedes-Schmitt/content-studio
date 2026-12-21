@@ -1,29 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
-import { PILLARS } from '../../shared/plannerFields.mjs'
-import { BLANK_FILTERS, NONE, QUICK_FILTERS, SORTS, activeFilterCount, bankView, bottomRank, nextAction, rankNumbers, seriesOf } from '../../shared/ideaBank.mjs'
-import { PHASES, PLATFORMS, PRIORITIES, PlatformIcon, TYPES, blankIdea, formatDate, labelOf } from './bits.jsx'
+import { PILLARS, writingLabel } from '../../shared/plannerFields.mjs'
+import { BLANK_FILTERS, NONE, QUICK_FILTERS, SORTS, activeFilterCount, bankView, nextAction, rankNumbers, seriesOf } from '../../shared/ideaBank.mjs'
+import { PHASES, PLATFORMS, PRIORITIES, PlatformIcon, PlatformIcons, TYPES, formatDate, labelOf } from './bits.jsx'
 import { MoreMenu } from './controls.jsx'
 
 const PREFS_KEY = 'studio-idea-bank-v2' // v2: the backlog (rank) became the default order
 const savedPrefs = () => { try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') } catch { return {} } }
-const SHORT_PLATFORM = { tiktok: 'TikTok', 'ig-reel': 'IG Reel', 'ig-post': 'IG Post', 'yt-short': 'YT Short', 'yt-long': 'YouTube' }
+const SHORT_PLATFORM = { tiktok: 'TikTok', 'ig-reel': 'IG Reel', 'ig-post': 'IG Post', 'yt-short': 'YT Short', 'yt-long': 'YouTube', blog: 'Blog' }
 
 /**
- * The idea bank: quick add, search, a filter menu, quick filters, and the backlog: one row per idea in your ranked
+ * The idea bank: search, a filter menu, quick filters, and the backlog: one row per idea in your ranked
  * order, each with its rank # (1 = top). Drag a row by its handle (or use the arrow keys on it) to re-rank; tapping a
  * row opens the idea. priority/setPriority are shared with the planner's other views, so a priority filter follows.
  * onMove(visibleIds, id, toIndex) and onMoveEdge(id, 'top' | 'bottom') re-rank an idea.
  */
-export function IdeaBank({ cards, ideas, priority, setPriority, onAdd, onOpen, onDuplicate, onMove, onMoveEdge }) {
+export function IdeaBank({ cards, ideas, priority, setPriority, onOpen, onDuplicate, onMove, onMoveEdge }) {
   const prefs = useRef(savedPrefs()).current
   const [query, setQuery] = useState('')
   const [quick, setQuick] = useState('all')
   const [sort, setSortState] = useState(SORTS[prefs.sort] ? prefs.sort : 'rank')
   const [menuFilters, setMenuFilters] = useState({ phase: '', platform: '', series: '', pillar: '' })
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const [newTitle, setNewTitle] = useState('')
-  const [added, setAdded] = useState('')
-  const quickRef = useRef(null)
 
   const setSort = (value) => { setSortState(value); try { localStorage.setItem(PREFS_KEY, JSON.stringify({ sort: value })) } catch { /* fine without */ } }
   const filters = { ...BLANK_FILTERS, ...menuFilters, priority: priority === 'all' ? '' : priority }
@@ -37,24 +34,9 @@ export function IdeaBank({ cards, ideas, priority, setPriority, onAdd, onOpen, o
   const numbers = rankNumbers(ideas)
   const canDrag = sort === 'rank'
 
-  function add(event) {
-    event.preventDefault()
-    const title = newTitle.trim()
-    if (!title) return
-    onAdd(blankIdea({ title: title.slice(0, 200), rank: bottomRank(ideas) })) // new ideas join the bottom of the backlog
-    setNewTitle('')
-    setAdded(`Added “${title.slice(0, 60)}”`)
-    quickRef.current?.focus() // ready for the next one
-  }
 
   return (
     <div className="idea-bank">
-      <form className="quick-add" onSubmit={add}>
-        <input ref={quickRef} value={newTitle} onChange={(event) => { setNewTitle(event.target.value); setAdded('') }} placeholder="Quick add: type an idea, press Enter" maxLength={200} aria-label="Quick add an idea" enterKeyHint="done" />
-        <button type="submit" className="button primary" disabled={!newTitle.trim()}>Add</button>
-      </form>
-      <p className="sr-only" role="status">{added}</p>
-
       <div className="bank-search">
         <label className="search-field">
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" strokeWidth="2" /><path d="m20 20-4-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
@@ -89,7 +71,7 @@ export function IdeaBank({ cards, ideas, priority, setPriority, onAdd, onOpen, o
         ))}
       </div>
 
-      {ideas.length === 0 ? <p className="column-empty">Your idea bank is empty. Quick add an idea above, or paste a list from your notes (⋯ next to New idea).</p>
+      {ideas.length === 0 ? <p className="column-empty">Your idea bank is empty. Add one with + New idea, or paste a list from your notes (⋯ next to New idea).</p>
         : rows.length === 0 ? (
           <p className="column-empty">
             No ideas match{query ? ` “${query}”` : ''}{quick !== 'all' ? ` in ${labelOf(QUICK_FILTERS, quick)}` : ''}.{' '}
@@ -244,14 +226,15 @@ function IdeaRow({ card, rank, canDrag, dragging, line, onHandleDown, onHandleKe
           {(card.ref || card.caption || card.script) && (
             <span className="idea-sub">
               {card.ref && <span className="idea-ref">{card.ref}</span>}
-              {card.caption && <span className="has-flag"><span aria-hidden="true">✓</span> Caption</span>}
-              {card.script && <span className="has-flag"><span aria-hidden="true">✓</span> Script</span>}
+              {card.caption && <span className="has-flag"><span aria-hidden="true">✓</span> {writingLabel(card.platforms, 'caption')}</span>}
+              {card.script && <span className="has-flag"><span aria-hidden="true">✓</span> {writingLabel(card.platforms, 'script')}</span>}
             </span>
           )}
         </span>
         <span className="idea-meta">
           <span className={`next-step next-${next.id}`}>{next.label}</span>
-          {card.platform && <span className="platform-label"><PlatformIcon id={card.platform} />{SHORT_PLATFORM[card.platform]}</span>}
+          {card.platforms.length === 1 && <span className="platform-label"><PlatformIcon id={card.platforms[0]} />{SHORT_PLATFORM[card.platforms[0]]}</span>}
+          {card.platforms.length > 1 && <PlatformIcons ids={card.platforms} />}
           {types.slice(0, 2).map((type) => <span key={type} className={`type-tag type-${type}`}>{labelOf(TYPES, type)}</span>)}
           {types.length > 2 && <span className="type-more">+{types.length - 2}</span>}
           {card.destination && (

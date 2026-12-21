@@ -17,15 +17,26 @@ export const formatDate = (iso, withYear = false) => {
 
 export const blankIdea = (fields = {}) => ({ id: newId(), title: '', ...IDEA_DEFAULTS, ideaDate: today(), ...EXTRA_DEFAULTS, ...fields })
 
-// A copy for another platform: everything carries over except the phase (back to Concept) and the platform.
-export const duplicateOf = (card) => ({ ...card, id: newId(), ref: '', version: undefined, phase: 'concept', platform: '', created: '', updated: '' })
+// A copy to make a variation: everything carries over (platforms too) except the phase, which goes back to Concept.
+export const duplicateOf = (card) => ({ ...card, id: newId(), ref: '', version: undefined, phase: 'concept', created: '', updated: '' })
+
+/** Every platform an idea is for, as icons (with their names for screen readers), or nothing. */
+export function PlatformIcons({ ids = [], size = 16 }) {
+  const list = PLATFORMS.filter((platform) => ids.includes(platform.id))
+  if (!list.length) return null
+  return (
+    <span className="platform-icons" role="img" aria-label={list.map((platform) => platform.label).join(', ')} title={list.map((platform) => platform.label).join(', ')}>
+      {list.map((platform) => <PlatformIcon key={platform.id} id={platform.id} size={size} />)}
+    </span>
+  )
+}
 
 export function PlatformIcon({ id, size = 16 }) {
   const platform = PLATFORMS.find((item) => item.id === id)
   if (!platform) return null
   return (
     <svg className="platform-icon" viewBox="0 0 24 24" width={size} height={size} aria-hidden="true" focusable="false">
-      <path d={platform.icon.path} fill={platform.icon.color} />
+      <path d={platform.icon.path} fill={platform.icon.color} fillRule={platform.icon.fillRule} />
     </svg>
   )
 }

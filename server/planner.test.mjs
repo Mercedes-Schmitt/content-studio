@@ -115,3 +115,52 @@ test('series cards are kept as their own category, so the planner and SEO pages 
   assert.equal(series.kind, 'series')
   assert.equal(series.phase, undefined)
 })
+
+test('blog ideas keep their platform and a full-length article draft; older ideas are untouched', () => {
+  const article = 'word '.repeat(9000).trim() // ~45,000 characters, past the old 5,000 caption limit
+  const [blog, old] = cleanCards([
+    { id: 'b', kind: 'content', title: 'Rail pass guide', platform: 'blog', phase: 'scheduled', postDate: '2027-02-01', caption: article, script: 'Outline' },
+    { id: 'o', kind: 'content', title: 'Penang reel', platforms: ['TikTok'] },
+  ])
+  assert.deepEqual(blog.platforms, ['blog'])
+  assert.equal(blog.phase, 'scheduled')
+  assert.equal(blog.postDate, '2027-02-01')
+  assert.equal(blog.caption, article)
+  assert.deepEqual(old.platforms, ['tiktok'])
+  assert.deepEqual(cleanCards([{ id: 'g', kind: 'content', title: 'Old', platforms: ['Blog post'] }])[0].platforms, ['blog'])
+})
+
+test('migration: every existing platform association is kept, whichever shape it was saved in', () => {
+  const [single, none, many, legacyText, oldPage, blank, junk] = cleanCards([
+    { id: '1', kind: 'content', title: 'Saved with one platform', platform: 'yt-long' },
+    { id: '2', kind: 'content', title: 'Saved with none', platform: '' },
+    { id: '3', kind: 'content', title: 'New shape', platforms: ['blog', 'tiktok', 'blog'] },
+    { id: '4', kind: 'content', title: 'Free text from long ago', platforms: ['Instagram Reels'] },
+    // A page opened before the update still sends its single platform alongside the list it loaded: it's added.
+    { id: '5', kind: 'content', title: 'From an out-of-date page', platforms: ['blog'], platform: 'tiktok' },
+    // ...and a blank single platform from such a page never wipes the list.
+    { id: '6', kind: 'content', title: 'Out-of-date page, no platform picked', platforms: ['blog', 'ig-post'], platform: '' },
+    { id: '7', kind: 'content', title: 'Unknown platform', platform: 'myspace' },
+  ])
+  assert.deepEqual(single.platforms, ['yt-long'])
+  assert.deepEqual(none.platforms, [])
+  assert.deepEqual(many.platforms, ['tiktok', 'blog'])
+  assert.deepEqual(legacyText.platforms, ['ig-reel'])
+  assert.deepEqual(oldPage.platforms, ['tiktok', 'blog'])
+  assert.deepEqual(blank.platforms, ['ig-post', 'blog'])
+  assert.deepEqual(junk.platforms, [])
+  // Saved in the new shape only.
+  for (const card of [single, many, oldPage]) assert.equal('platform' in card, false)
+  // Cleaning twice changes nothing.
+  assert.deepEqual(cleanCards([single, none, many, legacyText, oldPage, blank, junk]), [single, none, many, legacyText, oldPage, blank, junk])
+})
+
+test('posted is kept as a phase; cards from before phases with the old "posted" stage become Posted', () => {
+  const [posted, oldPosted, oldReady, bad] = cleanCards([
+    { id: 'a', kind: 'content', title: 'Out now', phase: 'posted' },
+    { id: 'b', kind: 'content', title: 'Old posted', stage: 'posted' },
+    { id: 'c', kind: 'content', title: 'Old ready', stage: 'ready' },
+    { id: 'd', kind: 'content', title: 'Unknown', phase: 'published' },
+  ])
+  assert.deepEqual([posted.phase, oldPosted.phase, oldReady.phase, bad.phase], ['posted', 'posted', 'scheduled', 'concept'])
+})
