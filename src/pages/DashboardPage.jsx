@@ -155,15 +155,15 @@ function Rhythm({ rhythm }) {
           {rhythm.map((goal) => {
             const scale = Math.max(goal.max + 1, goal.count)
             const at = (n) => `${(n / scale) * 100}%`
-            const status = goal.over ? 'Above the range, which is fine' : goal.reached ? 'Goal reached' : `${goal.min - goal.count} more to reach ${goal.min}`
+            const status = goal.over ? `Above the ${goal.min === goal.max ? 'goal' : 'range'}, which is fine` : goal.reached ? 'Goal reached' : `${goal.left} more to reach ${goal.min}`
             return (
               <li key={goal.id}>
                 <div className="dash-goal-head">
                   <span className="dash-goal-label">{goal.label}</span>
-                  <span className="dash-goal-count"><strong>{goal.count}</strong> of {goal.min}–{goal.max}</span>
+                  <span className="dash-goal-count"><strong>{goal.count}</strong> of {goal.min === goal.max ? goal.min : `${goal.min}–${goal.max}`}</span>
                 </div>
                 <div className="dash-goal-track" aria-hidden="true">
-                  <span className="dash-goal-range" style={{ left: at(goal.min), width: `calc(${at(goal.max)} - ${at(goal.min)})` }} />
+                  <span className="dash-goal-range" style={{ left: at(goal.min), width: `max(3px, calc(${at(goal.max)} - ${at(goal.min)}))` }} />
                   <span className={`dash-goal-fill${goal.reached ? ' reached' : ''}`} style={{ width: at(goal.count) }} />
                 </div>
                 <span className={`dash-goal-status${goal.reached ? ' reached' : ''}`}>{goal.reached && <span aria-hidden="true">✓ </span>}{status}{goal.unverified > 0 && <span className="muted">{` · ${goal.unverified} date${goal.unverified === 1 ? '' : 's'} to confirm`}</span>}</span>

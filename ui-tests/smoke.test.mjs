@@ -44,6 +44,10 @@ test('dashboard on a laptop: summary, two columns, every panel, and no errors', 
   assert.deepEqual(await texts(page, '.dash-metric-value'), ['2 ideas', '4', '2', '1']) // 2 published, 4 open, 2 due this week, 1 filmed
   assert.match(await page.$eval('.dash-metric-note', (node) => node.textContent), /^2 platform posts/)
   assert.deepEqual(await texts(page, '.dash-panel h2'), ['What to work on next', 'Top of the backlog', 'Series', 'Posting rhythm', 'Production pipeline', 'Content balance'])
+  // Posting rhythm: blog articles sit with the Instagram goals, as a single goal of 2 (no range).
+  assert.deepEqual(await texts(page, '.dash-goal-label'), ['Instagram Reels', 'Instagram photos / carousels', 'Blog articles'])
+  assert.equal((await texts(page, '.dash-goal-count'))[2], '0 of 2')
+  assert.equal((await texts(page, '.dash-goal-status'))[2], '2 more to reach 2')
   const columns = await page.$$eval('.dash-column', (nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().left)))
   assert.equal(columns.length, 2)
   assert.ok(columns[1] > columns[0] + 300, 'two columns side by side')

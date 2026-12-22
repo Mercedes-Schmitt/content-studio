@@ -1,7 +1,7 @@
 // The dashboard's numbers (shared/dashboard.mjs), from plain cards. Dates are fixed, so nothing depends on today.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dashboard, nextStep, pillarSpread } from '../shared/dashboard.mjs'
+import { dashboard, goalPosts, goalStatus, nextStep, pillarSpread } from '../shared/dashboard.mjs'
 import { addDays, inDays, localToday } from '../shared/dates.mjs'
 import { POSTING_GOALS } from '../shared/dashboardSettings.mjs'
 
@@ -97,6 +97,11 @@ test('next step: follows script, footage and caption in order, by content type, 
   assert.equal(step({ platforms: ['blog'] }), 'Develop')
   assert.equal(step({ platforms: ['blog'], script: 'Outline', phase: 'production' }), 'Complete article draft')
   assert.equal(step({ platforms: ['blog'], script: 'Outline', caption: 'Draft', phase: 'production' }), 'Finalize')
+  // A written article (as its only content type) has no footage either, whatever the platform.
+  assert.equal(step({ types: ['article'], platforms: ['ig-post'] }), 'Develop')
+  assert.equal(step({ types: ['article'], platforms: ['ig-post'], script: 'Outline', phase: 'script' }), 'Complete caption')
+  assert.equal(step({ types: ['article'], platforms: ['ig-post'], script: 'Outline', caption: 'Draft', phase: 'script' }), 'Edit')
+  assert.equal(step({ types: ['article', 'photo'], script: 'Outline' }), 'Check footage') // photos still need taking
   // Posted on some platforms: the rest are what's left.
   assert.equal(nextStep(out('p', ['tiktok', 'ig-reel', 'blog'], { tiktok: '2026-12-20' })).label, 'Post on Instagram Reel, Blog')
   const card = idea('y', { types: ['voiceover'] })
@@ -146,14 +151,64 @@ test('posting rhythm: each platform post by its own date in the last 7 days; pla
     idea('old-target-date', { phase: 'concept', postDate: TODAY, platforms: ['ig-post'] }),
   ], TODAY, { goals })
   assert.deepEqual(rhythm.map((goal) => [goal.id, goal.count, goal.reached, goal.over]), [['reels', 4, true, true], ['photos', 0, false, false]])
-  // The real settings: Instagram Reels 2-3 and photos 1-2, by platform id.
-  assert.deepEqual(POSTING_GOALS.map((goal) => [goal.platform, goal.min, goal.max]), [['ig-reel', 2, 3], ['ig-post', 1, 2]])
+  // The real settings: Instagram Reels 2-3, photos 1-2 and blog articles 2, by platform id.
+  assert.deepEqual(POSTING_GOALS.map((goal) => [goal.platform, goal.min, goal.max ?? goal.min]), [['ig-reel', 2, 3], ['ig-post', 1, 2], ['blog', 2, 2]])
 })
 
 test('posting rhythm: carried-over (unverified) dates count, and are flagged', () => {
   const goals = [{ id: 'reels', label: 'Reels', platform: 'ig-reel', min: 1, max: 2 }]
   const migrated = idea('m', { phase: 'posted', platforms: ['ig-reel'], publications: { 'ig-reel': { status: 'posted', date: TODAY, url: '', verified: false } } })
   assert.deepEqual(run([migrated], TODAY, { goals }).rhythm.map((goal) => [goal.count, goal.unverified]), [[1, 1]])
+})
+
+const BLOG = POSTING_GOALS.find((goal) => goal.platform === 'blog')
+const blogPost = (id, date, extra = {}) => idea(id, { phase: 'posted', platforms: ['blog'], publications: { blog: { status: 'posted', date, url: '', verified: true, ...extra } } })
+const blogGoal = (cards, today = TODAY) => run(cards, today).rhythm.find((goal) => goal.id === 'blog')
+
+test('blog goal: only published blog articles count, by the blog date; drafts, scheduled, undated and other platforms never do', () => {
+  const week = { from: addDays(TODAY, -6), today: TODAY }
+  const cards = [
+    blogPost('live', TODAY),
+    idea('draft', { phase: 'production', platforms: ['blog'], postDate: TODAY }), // a draft: not posted
+    idea('scheduled', { phase: 'scheduled', platforms: ['blog'], postDate: TODAY, publications: { blog: { status: 'scheduled', date: TODAY, url: '', verified: true } } }),
+    blogPost('undated', ''),
+    blogPost('carried-over', TODAY, { verified: false }), // date copied from the target post date: counts, flagged
+    out('tiktok-only', ['tiktok', 'blog'], { tiktok: TODAY }), // the blog article isn't out yet
+    out('both', ['tiktok', 'blog'], { tiktok: '2026-12-01', blog: '2026-12-20' }), // by the blog's own date
+    out('blog-old-tiktok-new', ['tiktok', 'blog'], { tiktok: TODAY, blog: '2026-12-01' }),
+  ]
+  assert.deepEqual(ids(goalPosts(cards, BLOG, week)), ['live', 'carried-over', 'both'])
+  const goal = blogGoal(cards)
+  // Three is over the goal of 2, which is fine; the carried-over date is flagged to confirm, like Instagram's.
+  assert.deepEqual([goal.label, goal.count, goal.min, goal.max, goal.unverified, goal.reached, goal.over, goal.left], ['Blog articles', 3, 2, 2, 1, true, true, 0])
+  // Once its date is confirmed, it still counts and is no longer flagged.
+  const confirmed = cards.map((card) => (card.id === 'carried-over' ? blogPost('carried-over', TODAY) : card))
+  assert.deepEqual([blogGoal(confirmed).count, blogGoal(confirmed).unverified], [3, 0])
+})
+
+test('blog goal: each article counts once, even if the same idea is listed twice', () => {
+  const article = blogPost('a', TODAY)
+  assert.equal(goalPosts([article, article], BLOG, { from: addDays(TODAY, -6), today: TODAY }).length, 1)
+  assert.equal(blogGoal([article, { ...article }]).count, 1)
+})
+
+test('blog goal: the rolling 7 days include today and the 6 days before, and nothing dated later', () => {
+  const cards = [blogPost('day7', '2026-12-16'), blogPost('day8', '2026-12-15'), blogPost('tomorrow', '2026-12-23'), blogPost('today', TODAY)]
+  assert.deepEqual(ids(goalPosts(cards, BLOG, { from: addDays(TODAY, -6), today: TODAY })), ['day7', 'today'])
+  assert.equal(blogGoal(cards).count, 2)
+  // Across the new year: 27 December still counts on 2 January, 26 December doesn't.
+  assert.equal(blogGoal([blogPost('in', '2026-12-27'), blogPost('out', '2026-12-26')], '2027-01-02').count, 1)
+  // The next day, the oldest article drops out.
+  assert.equal(blogGoal(cards, '2026-12-23').count, 2) // day7 out, tomorrow in
+})
+
+test('goal status: reached at the goal, over only above the top, and how many are left', () => {
+  assert.deepEqual(goalStatus(0, { min: 2 }), { reached: false, over: false, left: 2 })
+  assert.deepEqual(goalStatus(1, { min: 2 }), { reached: false, over: false, left: 1 })
+  assert.deepEqual(goalStatus(2, { min: 2 }), { reached: true, over: false, left: 0 })
+  assert.deepEqual(goalStatus(3, { min: 2 }), { reached: true, over: true, left: 0 })
+  assert.deepEqual(goalStatus(3, { min: 2, max: 3 }), { reached: true, over: false, left: 0 })
+  assert.deepEqual(blogGoal([]).count, 0)
 })
 
 test('top of the backlog: the five highest by manual rank, fully posted left out, unranked and tied ideas in a fixed order', () => {
