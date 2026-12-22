@@ -87,8 +87,8 @@ export function App({ onSignOut }) {
         <button type="button" className="sign-out" onClick={onSignOut} title={collapsed ? 'Sign out' : undefined}><span className="nav-icon" aria-hidden="true">⏻</span><span className="nav-label">Sign out</span></button>
       </aside>
 
-      <main className="content">
-        {current ? <current.Page route={route} /> : <DashboardPage name={me?.name} />}
+      <main className={`content${current ? '' : ' wide'}`}>
+        {current ? <current.Page route={route} /> : <DashboardPage name={me?.name} timeZone={me?.timezone} />}
       </main>
     </div>
   )

@@ -1,7 +1,7 @@
 # Content Studio checks: run on every pull request and on every push to main. Make them required in the repo's
 # branch protection so a pull request can't be merged while any of them fails.
 # Unit tests and database integration tests run as separate jobs (the integration tests use an in-memory Postgres,
-# never a real database), then the OpenAPI freshness check and the production build.
+# never a real database), then the OpenAPI freshness check, the production build and the UI smoke tests.
 name: Studio checks
 
 on:
@@ -60,3 +60,6 @@ jobs:
       - run: npm ci
       - run: npm run api:docs -- --check
       - run: npm run build
+      # UI smoke tests: the real app in headless Chrome (preinstalled on GitHub's Ubuntu runners) at phone, tablet and
+      # laptop sizes. Part of this required job, so a failing screen blocks the merge like any other check.
+      - run: npm run test:ui

@@ -4,6 +4,7 @@
 // See docs/api/README.md and docs/api/openapi.json.
 import { supabaseConfig } from '../auth.mjs'
 import { destinationsOf } from '../../shared/ideaBank.mjs'
+import { localToday } from '../../shared/dates.mjs'
 import { ApiError, IDEA_FIELDS, detail, dupKey, metadataValues, summary } from './fields.mjs'
 import { findIdea, ideasOf, listIdeas, parseListQuery, planCreate, planSeries, planUpdate, seriesOfRows, toRows } from './ideas.mjs'
 import { modeOf, operationOf, sha256, signPreview, verifyCommit } from './preview.mjs'
@@ -64,9 +65,7 @@ async function readBody(request) {
 }
 
 // Today's date where the studio's owner is, for a new idea's "idea created" date (same as a new idea on the website).
-export function localToday(timeZone = 'Asia/Singapore', at = new Date()) {
-  try { return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at) } catch { return at.toISOString().slice(0, 10) }
-}
+export { localToday }
 
 /**
  * Handles one /api/v1 request. deps (for tests): fetchImpl, now (ms), newId.

@@ -16,6 +16,7 @@ const content = (card) => JSON.stringify(Object.fromEntries(Object.entries(card)
 export function usePlanner() {
   const [cards, setCards] = useState(null)
   const [status, setStatus] = useState('')
+  const [loadError, setLoadError] = useState(false) // the first load failed (the dashboard shows an error, not zeros)
   const [seoAsOf, setSeoAsOf] = useState('')
   const [generation, setGeneration] = useState(0)
   const latest = useRef(null) // the cards as they are on this page right now
@@ -32,11 +33,11 @@ export function usePlanner() {
   function load() {
     return fetch('/api/planner')
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error())))
-      .then((data) => { adopt(data.cards || []); setSeoAsOf(data.seo?.asOf || '') })
+      .then((data) => { adopt(data.cards || []); setSeoAsOf(data.seo?.asOf || ''); setLoadError(false) })
   }
 
   useEffect(() => {
-    load().catch(() => { adopt([]); setStatus("Couldn't load your planner. Is the studio running?") })
+    load().catch(() => { adopt([]); setLoadError(true); setStatus("Couldn't load your planner. Is the studio running?") })
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   function flush() {
@@ -97,5 +98,12 @@ export function usePlanner() {
   }
   const remove = (card) => save(latest.current.filter((item) => item.id !== card.id))
 
-  return { cards, status, setStatus, seoAsOf, generation, save, upsert, remove }
+  // Fetches the latest cards again (the dashboard does when you come back to it, so changes made elsewhere, like in
+  // ChatGPT, show up). Skipped while changes are waiting to be saved, so nothing typed here is lost.
+  const reload = () => {
+    if (saving.current || [...(latest.current || [])].some((card) => synced.current.get(card.id)?.json !== content(card))) return Promise.resolve()
+    return load().then(() => setStatus('')).catch(() => { if (!latest.current?.length) setLoadError(true) })
+  }
+
+  return { cards, status, setStatus, seoAsOf, generation, save, upsert, remove, reload, loadError }
 }

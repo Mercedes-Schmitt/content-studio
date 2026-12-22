@@ -1,0 +1,160 @@
+// UI smoke tests: the real app in Chrome (headless), on a phone, a narrow phone and a laptop, against the local mock
+// studio (ui-tests/mockStudio.mjs). Checks the dashboard renders and its controls work, and that the Idea Bank,
+// Calendar and Board still do. Needs Google Chrome: set CHROME_PATH if it isn't in a usual place.
+import test, { after, before } from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import puppeteer from 'puppeteer-core'
+import { startMockStudio } from './mockStudio.mjs'
+
+const CHROME = [process.env.CHROME_PATH, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium']
+  .find((path) => path && existsSync(path))
+const PHONE = { width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }
+const NARROW = { width: 320, height: 640, isMobile: true, hasTouch: true, deviceScaleFactor: 2 }
+const LAPTOP = { width: 1280, height: 900 }
+const TABLET = { width: 820, height: 1180, isMobile: true, hasTouch: true }
+
+let studio
+let browser
+before(async () => {
+  assert.ok(CHROME, 'Google Chrome not found. Install it or set CHROME_PATH.')
+  studio = await startMockStudio()
+  browser = await puppeteer.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] })
+})
+after(async () => { await browser?.close(); await studio?.close() })
+
+async function open(viewport, hash = '') {
+  const page = await browser.newPage()
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
+  await page.setViewport(viewport)
+  await page.goto(`${studio.url}/${hash}`, { waitUntil: 'networkidle0' })
+  await page.evaluate(() => localStorage.clear())
+  return { page, errors }
+}
+const noSidewaysScroll = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+const texts = (page, selector) => page.$$eval(selector, (nodes) => nodes.map((node) => node.textContent.trim()))
+const waitForDashboard = (page) => page.waitForSelector('.dash-metrics')
+
+test('dashboard on a laptop: summary, two columns, every panel, and no errors', async () => {
+  const { page, errors } = await open(LAPTOP)
+  await waitForDashboard(page)
+  assert.deepEqual(await texts(page, '.dash-metric-label'), ['Published', 'Open ideas', 'Due within 7 days', 'Footage captured'])
+  assert.deepEqual(await texts(page, '.dash-metric-value'), ['2', '4', '2', '1']) // 2 posted, 4 open, 2 due this week, 1 filmed
+  assert.deepEqual(await texts(page, '.dash-panel h2'), ['What to work on next', 'Top of the backlog', 'Series', 'Posting rhythm', 'Production pipeline', 'Content balance'])
+  const columns = await page.$$eval('.dash-column', (nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().left)))
+  assert.equal(columns.length, 2)
+  assert.ok(columns[1] > columns[0] + 300, 'two columns side by side')
+  assert.ok(await page.$eval('.dash-rows li.overdue .dash-overdue', (node) => node.textContent === 'Overdue'))
+  assert.ok(await noSidewaysScroll(page))
+  assert.deepEqual(errors, [])
+  await page.close()
+})
+
+test('dashboard on a phone: two-by-two summary, lists before charts, nothing wider than the screen (390 and 320 px)', async () => {
+  for (const viewport of [PHONE, NARROW]) {
+    const { page, errors } = await open(viewport)
+    await waitForDashboard(page)
+    const boxes = await page.$$eval('.dash-metric', (nodes) => nodes.map((node) => { const box = node.getBoundingClientRect(); return [Math.round(box.top), Math.round(box.left)] }))
+    assert.equal(boxes[0][0], boxes[1][0], `${viewport.width}px: first two summary cards share a row`)
+    assert.ok(boxes[2][0] > boxes[0][0], `${viewport.width}px: the other two are below`)
+    const order = await texts(page, '.dash-panel h2')
+    assert.ok(order.indexOf('What to work on next') < order.indexOf('Posting rhythm'), 'actions come before charts')
+    assert.ok(await noSidewaysScroll(page), `${viewport.width}px: no sideways scrolling`)
+    const clipped = await page.$$eval('.dash-switch, .dash-switch button, .dash-panel', (nodes) => nodes.filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.className))
+    assert.deepEqual(clipped, [], `${viewport.width}px: nothing cut off inside a panel`)
+    const smallest = await page.$$eval('.dash a, .dash button', (nodes) => Math.min(...nodes.filter((node) => node.offsetParent).map((node) => parseFloat(getComputedStyle(node).fontSize))))
+    assert.ok(smallest >= 12, `${viewport.width}px: text at least 12px (smallest ${smallest})`)
+    assert.deepEqual(errors, [])
+    await page.close()
+  }
+})
+
+test('dashboard on a tablet: one column, no sideways scrolling', async () => {
+  const { page } = await open(TABLET)
+  await waitForDashboard(page)
+  const lefts = await page.$$eval('.dash-column', (nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().left)))
+  assert.equal(lefts[0], lefts[1])
+  assert.ok(await noSidewaysScroll(page))
+  await page.close()
+})
+
+test('content balance: the three views switch with the mouse and the keyboard, and a pillar lists its ideas', async () => {
+  const { page } = await open(LAPTOP)
+  await waitForDashboard(page)
+  const total = () => page.$eval('.dash-balance-total', (node) => node.textContent)
+  assert.match(await total(), /^1 posted idea/) // last 30 days: only the recent reel
+  await page.click('.dash-switch button:nth-child(2)')
+  assert.match(await total(), /^2 posted ideas/)
+  await page.focus('.dash-switch button:nth-child(3)')
+  await page.keyboard.press('Enter')
+  assert.match(await total(), /^4 unpublished ideas/)
+  assert.equal(await page.$eval('.dash-switch button:nth-child(3)', (node) => node.getAttribute('aria-pressed')), 'true')
+  const bars = await texts(page, '.dash-bar-label')
+  assert.deepEqual(bars, ['Educational', 'Inspirational', 'Storytelling', 'Humor', 'Practical travel', 'Lifestyle', 'Unclassified'])
+  const unclassified = (await page.$$('.dash-bar'))[6]
+  await unclassified.focus()
+  await page.keyboard.press('Space')
+  assert.deepEqual(await texts(page, '.dash-bar-ideas a'), ['Japan rail pass: is it worth it?'])
+  await page.close()
+})
+
+test('links: an idea opens its page and Back returns to the dashboard; pipeline and series open the filtered Idea Bank', async () => {
+  const { page, errors } = await open(PHONE)
+  await waitForDashboard(page)
+  await page.click('.dash-rows .dash-title')
+  await page.waitForSelector('.idea-page')
+  assert.match(page.url(), /#planner\/idea\/overdue$/)
+  await page.click('.idea-topbar .back-button')
+  await waitForDashboard(page)
+  assert.match(page.url(), /\/(#home)?$|\/#$/)
+
+  await page.click('.dash-phases li:nth-child(1) a')
+  await page.waitForSelector('#bank-filters')
+  const phase = await page.$$eval('#bank-filters select', (selects) => selects.find((select) => [...select.options].some((option) => option.value === 'concept')).value)
+  assert.equal(phase, 'concept')
+  assert.deepEqual(await texts(page, '.backlog .idea-card strong'), ['Japan rail pass: is it worth it?'])
+
+  await page.goto(`${studio.url}/#home`, { waitUntil: 'networkidle0' })
+  await waitForDashboard(page)
+  await page.click('.dash-series li:nth-child(2) a') // Japan by train (Empty series is first)
+  await page.waitForSelector('#bank-filters')
+  assert.deepEqual((await texts(page, '.backlog .idea-card strong')).sort(), ['Kyoto at 4am: Fushimi Inari with nobody there', 'Nikko in 3 nights'])
+  assert.deepEqual(errors, [])
+  await page.close()
+})
+
+test('the dashboard shows changes made elsewhere when you come back to it', async () => {
+  const { page } = await open(LAPTOP)
+  await waitForDashboard(page)
+  assert.equal(await page.$eval('.dash-metric:nth-child(2) .dash-metric-value', (node) => node.textContent), '4')
+  // Another tab adds an idea; this one reloads when it's shown again.
+  const other = await browser.newPage()
+  await other.goto(`${studio.url}/#planner/new`, { waitUntil: 'networkidle0' })
+  await other.type('#idea-title, .idea-page input[name="title"], .idea-page input', 'Added in another tab')
+  await other.evaluate(() => [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Save').click())
+  await other.waitForFunction(() => location.hash.startsWith('#planner/idea/'))
+  await new Promise((resolve) => setTimeout(resolve, 500))
+  await other.close()
+  await page.evaluate(() => { Date.now = ((real) => () => real() + 60000)(Date.now); window.dispatchEvent(new Event('focus')) })
+  await page.waitForFunction(() => document.querySelector('.dash-metric:nth-child(2) .dash-metric-value')?.textContent === '5', { timeout: 5000 })
+  await page.close()
+})
+
+test('Idea Bank, Calendar and Board still work', async () => {
+  const { page, errors } = await open(LAPTOP, '#planner')
+  await page.waitForSelector('.backlog .idea-card')
+  // Every content idea (posted too), once each; an earlier test may have added one.
+  const titles = await texts(page, '.backlog .idea-card strong')
+  assert.ok(titles.length >= 6 && titles.includes('Capsule hotel tour') && new Set(titles).size === titles.length)
+  await page.evaluate(() => [...document.querySelectorAll('.view-switch button')].find((button) => button.textContent === 'Calendar').click())
+  await page.waitForSelector('.calendar-grid')
+  await page.evaluate(() => [...document.querySelectorAll('.view-switch button')].find((button) => button.textContent === 'Board').click())
+  await page.waitForSelector('.swim-board')
+  assert.ok((await texts(page, '.swim-col')).some((text) => text.startsWith('Posted')))
+  await page.goto(`${studio.url}/#planner/calendar`, { waitUntil: 'networkidle0' })
+  await page.waitForSelector('.calendar-grid')
+  assert.deepEqual(errors, [])
+  await page.close()
+})
