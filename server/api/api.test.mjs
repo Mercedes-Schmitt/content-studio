@@ -2,7 +2,7 @@
 // preview tokens and error handling. The database-backed behaviour is in server/integration.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FIELD, checkValue, dupKey, metadataValues, summary } from './fields.mjs'
+import { FIELD, checkValue, detail, dupKey, metadataValues, summary } from './fields.mjs'
 import { findIdea, listIdeas, parseListQuery, planCreate, planSeries, planUpdate } from './ideas.mjs'
 import { canonical, modeOf, operationOf, signPreview, verifyCommit } from './preview.mjs'
 import { handleApi, localToday } from './handler.mjs'
@@ -299,4 +299,75 @@ test('posted: accepted as a phase, listed in metadata, and counted as done by th
   assert.deepEqual(ids('phase=scheduled'), ['b'])
   assert.deepEqual(ids('scheduled=true'), ['b', 'c'])
   assert.deepEqual(ids('scheduled=false'), ['a'])
+})
+
+const pubRow = (card, extra) => row({ platforms: [], publications: {}, ...card }, { ref: 'IDEA-001', ...extra })
+const pubOpts = { ...opts, today: '2026-12-22' }
+
+test('publications: update one platform at a time; others untouched; partial status; today as the default date', () => {
+  const idea = pubRow({ id: 'a', platforms: ['tiktok', 'ig-reel', 'blog'], phase: 'production' })
+  const one = planUpdate({ expected_version: 1, publications: [{ platform: 'tiktok', status: 'posted' }] }, idea, [idea], pubOpts)
+  assert.deepEqual(one.changes.map((change) => change.change_id), ['publications.tiktok'])
+  assert.deepEqual(one.changes[0].proposed, { platform: 'tiktok', status: 'posted', published_date: '2026-12-22', url: null, date_verified: true })
+  assert.deepEqual(one.card.publications, { tiktok: { status: 'posted', date: '2026-12-22', url: '', verified: true } })
+  assert.equal(one.card.phase, 'production') // partly posted: the creative phase stays
+
+  const after = pubRow({ ...one.card })
+  const historical = planUpdate({ expected_version: 1, publications: [{ platform: 'tiktok', published_date: '2026-10-01' }, { platform: 'ig-reel', status: 'scheduled', url: 'https://instagram.com/reel/1' }] }, after, [after], pubOpts)
+  assert.deepEqual(historical.card.publications.tiktok, { status: 'posted', date: '2026-10-01', url: '', verified: true })
+  assert.deepEqual(historical.card.publications['ig-reel'], { status: 'scheduled', date: '', url: 'https://instagram.com/reel/1', verified: true })
+  assert.equal(historical.card.publications.blog, undefined)
+  // Leaving one platform out at commit applies the other.
+  const partial = planUpdate({ expected_version: 1, publications: [{ platform: 'tiktok', published_date: '2026-10-01' }, { platform: 'ig-reel', status: 'scheduled' }] }, after, [after], { ...pubOpts, exclude: ['publications.ig-reel'] })
+  assert.deepEqual(partial.changes.map((change) => change.change_id), ['publications.tiktok'])
+})
+
+test('publications: posting the last platform makes the idea Posted; the Posted phase marks the rest posted (older clients)', () => {
+  const idea = pubRow({ id: 'a', platforms: ['tiktok', 'blog'], phase: 'scheduled', publications: { tiktok: { status: 'posted', date: '2026-12-01', url: '', verified: true } } })
+  const last = planUpdate({ expected_version: 1, publications: [{ platform: 'blog', status: 'posted', published_date: '2026-12-20' }] }, idea, [idea], pubOpts)
+  assert.deepEqual(last.changes.map((change) => [change.change_id, change.reason]), [['publications.blog', undefined], ['phase', 'follows the platforms: Posted only when every platform is posted']])
+  assert.equal(last.card.phase, 'posted')
+  const viaPhase = planUpdate({ expected_version: 1, phase: 'posted' }, idea, [idea], pubOpts)
+  assert.deepEqual(viaPhase.card.publications.blog, { status: 'posted', date: '2026-12-22', url: '', verified: true })
+  assert.deepEqual(viaPhase.card.publications.tiktok.date, '2026-12-01') // already posted: its date is kept
+  // Adding a platform to a Posted idea makes it partly posted, without touching the existing one.
+  const posted = pubRow({ ...last.card })
+  const added = planUpdate({ expected_version: 1, append: { platforms: ['ig-reel'] } }, posted, [posted], pubOpts)
+  assert.deepEqual([added.card.phase, added.card.publications.tiktok, added.card.publications.blog.date], ['scheduled', posted.card.publications.tiktok, '2026-12-20'])
+})
+
+test('publications: checked by platform, status, date (never in the future) and link', () => {
+  const idea = pubRow({ id: 'a', platforms: ['tiktok'] })
+  const problems = (body) => { try { planUpdate({ expected_version: 1, ...body }, idea, [idea], pubOpts); return null } catch (error) { return error.details.map((d) => `${d.field}:${d.code}`) } }
+  assert.deepEqual(problems({ publications: [{ platform: 'blog', status: 'posted' }] }), ['publications[0].platform:not_a_platform'])
+  assert.deepEqual(problems({ publications: [{ platform: 'tiktok', status: 'live' }] }), ['publications[0].status:invalid_value'])
+  assert.deepEqual(problems({ publications: [{ platform: 'tiktok', published_date: '2026-12-23' }] }), ['publications[0].published_date:future_date'])
+  assert.deepEqual(problems({ publications: [{ platform: 'tiktok', url: 'not a link' }] }), ['publications[0].url:invalid_url'])
+  assert.deepEqual(problems({ publications: [{ platform: 'tiktok' }] }), ['publications[0]:nothing_to_change'])
+  assert.deepEqual(problems({ publications: [{ platform: 'tiktok', status: 'posted' }, { platform: 'tiktok', status: 'scheduled' }] }), ['publications[1].platform:duplicate'])
+  assert.deepEqual(problems({ publications: null }), ['publications:invalid_type'])
+  // A platform added in the same request can be published straight away.
+  assert.equal(problems({ platforms: ['tiktok', 'blog'], publications: [{ platform: 'blog', status: 'posted' }] }), null)
+})
+
+test('publications: created with an idea, shown in full ideas and summaries, and filterable', () => {
+  const { proposals } = planCreate({ title: 'Logged later', platforms: ['tiktok', 'ig-reel'], publications: [{ platform: 'tiktok', status: 'posted', published_date: '2026-11-01' }] }, [], pubOpts)
+  const card = proposals[0].card
+  assert.deepEqual([card.phase, card.publications], ['concept', { tiktok: { status: 'posted', date: '2026-11-01', url: '', verified: true } }])
+  const allPosted = planCreate({ title: 'Old post', platforms: ['ig-post'], phase: 'posted' }, [], pubOpts).proposals[0].card
+  assert.deepEqual([allPosted.phase, allPosted.publications['ig-post'].date], ['posted', '2026-12-22'])
+
+  const rows = [pubRow({ ...card, id: 'p' }), pubRow({ ...allPosted, id: 'f' }, { ref: 'IDEA-002' }), pubRow({ id: 'n', platforms: ['blog'] }, { ref: 'IDEA-003' })]
+  assert.equal(summary(rows[0]).publication_status, 'partially-posted')
+  const full = detail(rows[0], {})
+  assert.deepEqual(full.publishing.publications, [
+    { platform: 'tiktok', status: 'posted', published_date: '2026-11-01', url: null, date_verified: true },
+    { platform: 'ig-reel', status: 'not-posted', published_date: null, url: null, date_verified: null },
+  ])
+  assert.equal(full.publishing.publication_status, 'partially-posted')
+  const ids = (qs) => listIdeas(rows, parseListQuery(new URLSearchParams(qs)), {}).items.map((r) => r.card.id).sort()
+  assert.deepEqual(ids('publication_status=partially-posted'), ['p'])
+  assert.deepEqual(ids('publication_status=posted,not-posted'), ['f', 'n'])
+  assert.throws(() => parseListQuery(new URLSearchParams('publication_status=live')), (error) => error.details[0].field === 'publication_status')
+  assert.deepEqual(metadataValues().publication_statuses.map((s) => s.id), ['not-posted', 'scheduled', 'posted'])
 })

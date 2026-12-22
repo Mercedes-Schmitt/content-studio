@@ -6,41 +6,47 @@ import { addDays, inDays, localToday } from '../shared/dates.mjs'
 import { POSTING_GOALS } from '../shared/dashboardSettings.mjs'
 
 const TODAY = '2026-12-22'
-const idea = (id, fields = {}) => ({ id, kind: 'content', title: `Idea ${id}`, phase: 'concept', priority: 'medium', platforms: [], types: [], footage: '', script: '', caption: '', music: '', postDate: '', ...fields })
+const idea = (id, fields = {}) => ({ id, kind: 'content', title: `Idea ${id}`, phase: 'concept', priority: 'medium', platforms: [], publications: {}, types: [], footage: '', script: '', caption: '', music: '', postDate: '', ...fields })
 const series = (id, title) => ({ id, kind: 'series', title })
+// posts: { platform: date } (date '' = posted, no date). Platforms not listed are not posted.
+const out = (id, platforms, posts, fields = {}) => {
+  const publications = Object.fromEntries(Object.entries(posts).map(([platform, date]) => [platform, { status: 'posted', date, url: '', verified: true }]))
+  const all = platforms.every((platform) => platform in posts)
+  return idea(id, { platforms, publications, phase: all ? 'posted' : 'scheduled', ...fields })
+}
 const run = (cards, today = TODAY, extra = {}) => dashboard(cards, { today, ...extra })
 const ids = (list) => list.map((item) => (item.card || item).id)
 
-test('summary: posted versus unpublished, high priority, and multi-platform ideas counted once', () => {
+test('summary: published ideas once each, platform posts separately, partly posted ideas still open', () => {
   const { summary } = run([
-    idea('p1', { phase: 'posted', platforms: ['ig-reel', 'tiktok', 'blog'] }),
-    idea('p2', { phase: 'posted', platforms: ['ig-reel'] }),
-    idea('p3', { phase: 'posted' }),
+    out('all3', ['ig-reel', 'tiktok', 'blog'], { 'ig-reel': '2026-12-01', tiktok: '2026-12-02', blog: '2026-12-10' }),
+    out('reel', ['ig-reel'], { 'ig-reel': '2026-12-20' }),
+    idea('no-platform', { phase: 'posted' }), // no platforms: goes by the phase
+    out('partial', ['ig-reel', 'tiktok'], { 'ig-reel': '2026-12-21' }),
     idea('o1', { priority: 'high' }),
-    idea('o2', { priority: 'high', phase: 'scheduled' }), // scheduled is not posted: still open
+    idea('o2', { priority: 'high', phase: 'scheduled' }),
     idea('o3', { priority: 'low', phase: 'production' }),
     { id: 'seo', kind: 'seo', title: 'SEO', priority: 'high' },
     series('s', 'Series'),
   ])
-  assert.equal(summary.published.total, 3)
-  assert.deepEqual(summary.published.byPlatform.map((row) => [row.id, row.count]), [['tiktok', 1], ['ig-reel', 2], ['blog', 1]])
-  assert.equal(summary.published.noPlatform, 1)
-  assert.deepEqual(summary.open, { total: 3, high: 2 })
+  assert.deepEqual([summary.published.ideas, summary.published.posts, summary.published.partial, summary.published.noPlatform], [4, 5, 1, 1])
+  assert.deepEqual(summary.published.byPlatform.map((row) => [row.id, row.count]), [['tiktok', 1], ['ig-reel', 3], ['blog', 1]])
+  assert.deepEqual(summary.open, { total: 4, high: 2 }) // o1, o2, o3 and the partly posted one
 })
 
-test('due within 7 days: today through 6 days ahead, unpublished only, with how many are scheduled', () => {
+test('due within 7 days: today through 6 days ahead, not-yet-posted ideas only, with how many are scheduled', () => {
   const { summary } = run([
     idea('today', { postDate: TODAY }),
     idea('day6', { postDate: '2026-12-28', phase: 'scheduled' }),
     idea('day7', { postDate: '2026-12-29' }), // the 8th day: outside
     idea('yesterday', { postDate: '2026-12-21' }), // overdue, not "due within"
-    idea('posted', { postDate: '2026-12-23', phase: 'posted' }),
+    out('posted', ['tiktok'], { tiktok: TODAY }, { postDate: '2026-12-23' }),
     idea('undated'),
   ])
   assert.deepEqual([summary.due.total, summary.due.scheduled], [2, 1])
 })
 
-test('footage captured: unpublished ideas marked Filmed only', () => {
+test('footage captured: open ideas marked Filmed only', () => {
   const { summary } = run([
     idea('a', { footage: 'filmed' }), idea('b', { footage: 'filmed', phase: 'scheduled' }), idea('c', { footage: 'filmed', phase: 'posted' }),
     idea('d', { footage: 'partial' }), idea('e', { footage: 'not-required' }), idea('f'),
@@ -48,7 +54,7 @@ test('footage captured: unpublished ideas marked Filmed only', () => {
   assert.equal(summary.footage.filmed, 2)
 })
 
-test('what to work on next: overdue first, then the next 7 days, by date, priority and backlog rank; posted left out', () => {
+test('what to work on next: overdue first, then the next 7 days, by date, priority and backlog rank; fully posted left out', () => {
   const { next } = run([
     idea('later', { postDate: '2026-12-30' }), // beyond 7 days
     idea('due-low', { postDate: '2026-12-24', priority: 'low' }),
@@ -57,7 +63,7 @@ test('what to work on next: overdue first, then the next 7 days, by date, priori
     idea('due-rank1', { postDate: '2026-12-25', rank: 1000 }),
     idea('overdue', { postDate: '2026-12-01' }),
     idea('overdue-scheduled', { postDate: '2026-12-20', phase: 'scheduled' }),
-    idea('posted', { postDate: '2026-12-23', phase: 'posted' }),
+    out('posted', ['tiktok'], { tiktok: '2026-12-22' }, { postDate: '2026-12-23' }),
     idea('no-date'),
   ])
   assert.deepEqual(ids(next.items), ['overdue', 'overdue-scheduled', 'due-high', 'due-low', 'due-rank1', 'due-rank2'])
@@ -91,6 +97,8 @@ test('next step: follows script, footage and caption in order, by content type, 
   assert.equal(step({ platforms: ['blog'] }), 'Develop')
   assert.equal(step({ platforms: ['blog'], script: 'Outline', phase: 'production' }), 'Complete article draft')
   assert.equal(step({ platforms: ['blog'], script: 'Outline', caption: 'Draft', phase: 'production' }), 'Finalize')
+  // Posted on some platforms: the rest are what's left.
+  assert.equal(nextStep(out('p', ['tiktok', 'ig-reel', 'blog'], { tiktok: '2026-12-20' })).label, 'Post on Instagram Reel, Blog')
   const card = idea('y', { types: ['voiceover'] })
   const before = JSON.stringify(card)
   nextStep(card)
@@ -108,44 +116,49 @@ test('content balance: every pillar with zeros, Unclassified, shares of the chos
   assert.ok(empty.rows.every((row) => row.count === 0 && row.percent === 0))
 })
 
-test('content balance: last 30 days (inclusive), all time and backlog; undated posted ideas only in all time', () => {
+test('content balance: by actual published dates (30 days inclusive), each idea once however many platforms it is on', () => {
   const { balance } = run([
-    idea('in-today', { phase: 'posted', pillar: 'humor', postDate: TODAY }),
-    idea('in-day30', { phase: 'posted', pillar: 'humor', postDate: '2026-11-23' }), // 29 days ago: the 30th day
-    idea('out-day31', { phase: 'posted', pillar: 'lifestyle', postDate: '2026-11-22' }),
-    idea('undated', { phase: 'posted', pillar: 'lifestyle' }),
+    out('multi', ['tiktok', 'ig-reel', 'blog'], { tiktok: TODAY, 'ig-reel': '2026-12-20', blog: '2026-12-01' }, { pillar: 'humor' }),
+    out('day30', ['tiktok'], { tiktok: '2026-11-23' }, { pillar: 'humor' }), // 29 days ago: the 30th day
+    out('day31', ['tiktok'], { tiktok: '2026-11-22' }, { pillar: 'lifestyle' }),
+    out('undated', ['ig-post'], { 'ig-post': '' }, { pillar: 'lifestyle' }),
+    out('target-only', ['tiktok'], { tiktok: '2026-11-01' }, { pillar: 'practical', postDate: TODAY }), // the target date doesn't count
+    out('partial', ['tiktok', 'blog'], { tiktok: '2026-12-21' }, { pillar: 'storytelling' }),
     idea('open', { pillar: 'practical' }),
-    idea('scheduled', { phase: 'scheduled', postDate: TODAY }),
   ])
-  assert.equal(balance.recent.total, 2)
+  assert.equal(balance.recent.total, 3) // multi (once), day30, partial
   assert.equal(balance.recent.undated, 1)
-  assert.equal(balance.recent.rows.find((row) => row.id === 'humor').percent, 100)
-  assert.equal(balance.all.total, 4)
-  assert.equal(balance.all.rows.find((row) => row.id === 'lifestyle').count, 2)
-  assert.equal(balance.backlog.total, 2)
-  assert.deepEqual(balance.backlog.rows.filter((row) => row.count).map((row) => row.id), ['practical', 'none'])
+  assert.deepEqual(balance.recent.rows.filter((row) => row.count).map((row) => [row.id, row.count, row.percent]), [['storytelling', 1, 33], ['humor', 2, 67]])
+  assert.equal(balance.all.total, 6)
+  assert.deepEqual([balance.backlog.total, balance.backlog.rows.find((row) => row.id === 'practical').count], [1, 1]) // not out anywhere yet
 })
 
-test('posting rhythm: Posted ideas in the last 7 days by platform; planned and scheduled posts never count; over the range is fine', () => {
+test('posting rhythm: each platform post by its own date in the last 7 days; planned, scheduled and undated posts never count', () => {
   const goals = [{ id: 'reels', label: 'Reels', platform: 'ig-reel', min: 2, max: 3 }, { id: 'photos', label: 'Photos', platform: 'ig-post', min: 1, max: 2 }]
-  const posted = (id, postDate, platforms) => idea(id, { phase: 'posted', postDate, platforms })
   const { rhythm } = run([
-    posted('r1', TODAY, ['ig-reel', 'tiktok']),
-    posted('r2', '2026-12-16', ['ig-reel']), // 6 days ago: the 7th day
-    posted('r3', '2026-12-15', ['ig-reel']), // 7 days ago: outside
-    posted('r4', '2026-12-20', ['ig-reel']),
-    posted('r5', '2026-12-21', ['ig-reel']),
-    idea('planned', { phase: 'scheduled', postDate: TODAY, platforms: ['ig-post'] }),
-    idea('undated', { phase: 'posted', platforms: ['ig-post'] }),
+    out('r1', ['ig-reel', 'tiktok'], { 'ig-reel': TODAY, tiktok: '2026-11-01' }),
+    out('r2', ['ig-reel'], { 'ig-reel': '2026-12-16' }), // 6 days ago: the 7th day
+    out('r3', ['ig-reel'], { 'ig-reel': '2026-12-15' }), // 7 days ago: outside
+    out('r4', ['ig-reel', 'ig-post'], { 'ig-reel': '2026-12-20' }), // reel posted, photo not yet
+    out('r5', ['ig-reel'], { 'ig-reel': '2026-12-21' }),
+    idea('planned', { phase: 'scheduled', postDate: TODAY, platforms: ['ig-post'], publications: { 'ig-post': { status: 'scheduled', date: '', url: '', verified: true } } }),
+    out('undated', ['ig-post'], { 'ig-post': '' }),
+    idea('old-target-date', { phase: 'concept', postDate: TODAY, platforms: ['ig-post'] }),
   ], TODAY, { goals })
   assert.deepEqual(rhythm.map((goal) => [goal.id, goal.count, goal.reached, goal.over]), [['reels', 4, true, true], ['photos', 0, false, false]])
   // The real settings: Instagram Reels 2-3 and photos 1-2, by platform id.
   assert.deepEqual(POSTING_GOALS.map((goal) => [goal.platform, goal.min, goal.max]), [['ig-reel', 2, 3], ['ig-post', 1, 2]])
 })
 
-test('top of the backlog: the five highest by manual rank, posted left out, unranked and tied ideas in a fixed order', () => {
+test('posting rhythm: carried-over (unverified) dates count, and are flagged', () => {
+  const goals = [{ id: 'reels', label: 'Reels', platform: 'ig-reel', min: 1, max: 2 }]
+  const migrated = idea('m', { phase: 'posted', platforms: ['ig-reel'], publications: { 'ig-reel': { status: 'posted', date: TODAY, url: '', verified: false } } })
+  assert.deepEqual(run([migrated], TODAY, { goals }).rhythm.map((goal) => [goal.count, goal.unverified]), [[1, 1]])
+})
+
+test('top of the backlog: the five highest by manual rank, fully posted left out, unranked and tied ideas in a fixed order', () => {
   const { backlog } = run([
-    idea('r3', { rank: 3000 }), idea('r1', { rank: 1000 }), idea('posted', { rank: 500, phase: 'posted' }),
+    idea('r3', { rank: 3000 }), idea('r1', { rank: 1000 }), out('posted', ['tiktok'], { tiktok: TODAY }, { rank: 500 }),
     idea('tie-b', { rank: 2000 }), idea('tie-a', { rank: 2000 }),
     idea('unranked-high', { priority: 'high' }), idea('unranked-low', { priority: 'low' }),
   ])
@@ -154,24 +167,26 @@ test('top of the backlog: the five highest by manual rank, posted left out, unra
   assert.deepEqual(backlog.map((item) => item.rank), [2, 3, 4, 5, 6])
 })
 
-test('series: every series, empty ones too, with posted and in-progress ideas counted once each', () => {
+test('series: every series, empty ones too, with posted, partly posted and in-progress ideas counted once each', () => {
   const { series: rows } = run([
     series('s1', 'Japan by train'), series('s2', 'Empty series'),
-    idea('a', { seriesId: 's1', phase: 'posted', platforms: ['tiktok', 'ig-reel'] }), idea('b', { seriesId: 's1' }), idea('c', { seriesId: 's1', phase: 'scheduled' }),
+    out('a', ['tiktok', 'ig-reel'], { tiktok: TODAY, 'ig-reel': TODAY }, { seriesId: 's1' }),
+    out('p', ['tiktok', 'ig-reel'], { tiktok: TODAY }, { seriesId: 's1' }),
+    idea('b', { seriesId: 's1' }), idea('c', { seriesId: 's1', phase: 'scheduled' }),
     idea('d'),
   ])
-  assert.deepEqual(rows.map((row) => [row.name, row.posted, row.open]), [['Empty series', 0, 0], ['Japan by train', 1, 2]])
+  assert.deepEqual(rows.map((row) => [row.name, row.posted, row.partial, row.open]), [['Empty series', 0, 0, 0], ['Japan by train', 1, 1, 3]])
 })
 
-test('pipeline: four phases with zeros, posted left out, adding up to the open ideas', () => {
-  const data = run([idea('a'), idea('b'), idea('c', { phase: 'production' }), idea('d', { phase: 'scheduled' }), idea('e', { phase: 'posted' })])
-  assert.deepEqual(data.pipeline.map((phase) => [phase.id, phase.count]), [['concept', 2], ['script', 0], ['production', 1], ['scheduled', 1]])
+test('pipeline: four phases with zeros, fully posted left out, adding up to the open ideas', () => {
+  const data = run([idea('a'), idea('b'), idea('c', { phase: 'production' }), idea('d', { phase: 'scheduled' }), out('e', ['tiktok'], { tiktok: TODAY }), out('f', ['tiktok', 'blog'], { tiktok: TODAY })])
+  assert.deepEqual(data.pipeline.map((phase) => [phase.id, phase.count]), [['concept', 2], ['script', 0], ['production', 1], ['scheduled', 2]])
   assert.equal(data.pipeline.reduce((sum, phase) => sum + phase.count, 0), data.summary.open.total)
 })
 
 test('an empty planner gives zeros and empty lists, never an error', () => {
   const data = run([])
-  assert.deepEqual([data.summary.published.total, data.summary.open.total, data.summary.due.total, data.summary.footage.filmed], [0, 0, 0, 0])
+  assert.deepEqual([data.summary.published.ideas, data.summary.published.posts, data.summary.open.total, data.summary.due.total, data.summary.footage.filmed], [0, 0, 0, 0, 0])
   assert.deepEqual([data.next.items, data.backlog, data.series], [[], [], []])
   assert.equal(data.balance.recent.total, 0)
   assert.ok(data.rhythm.every((goal) => goal.count === 0 && !goal.reached))
@@ -191,15 +206,18 @@ test('dates: periods cross month and year ends, and "today" follows the studio t
   const { next, summary } = run([idea('jan2', { postDate: '2027-01-02' }), idea('old', { postDate: '2025-12-31' })], '2026-12-31')
   assert.deepEqual(ids(next.items), ['old', 'jan2'])
   assert.equal(summary.due.total, 1)
+  // A post on 28 December still counts in the week ending 2 January.
+  const goals = [{ id: 'r', label: 'R', platform: 'ig-reel', min: 1, max: 1 }]
+  assert.equal(run([out('x', ['ig-reel'], { 'ig-reel': '2026-12-28' })], '2027-01-02', { goals }).rhythm[0].count, 1)
 })
 
-test('the dashboard follows changes to the cards: status, dates, platforms, footage, pillar and series', () => {
+test('the dashboard follows changes to the cards: publications, dates, platforms, footage, pillar and series', () => {
   const cards = [series('s', 'Series'), idea('a', { postDate: '2026-12-23', seriesId: 's', footage: 'not-filmed' })]
   const before = run(cards)
   assert.deepEqual([before.summary.open.total, before.next.items[0].step.label, before.series[0].open], [1, 'Develop', 1])
-  const changed = [series('s', 'Renamed'), idea('a', { phase: 'posted', postDate: TODAY, seriesId: 's', platforms: ['ig-reel'], footage: 'filmed', pillar: 'humor' })]
+  const changed = [series('s', 'Renamed'), out('a', ['ig-reel'], { 'ig-reel': TODAY }, { postDate: '2026-12-23', seriesId: 's', footage: 'filmed', pillar: 'humor' })]
   const after = run(changed)
-  assert.deepEqual([after.summary.open.total, after.summary.published.total, after.next.items.length], [0, 1, 0])
+  assert.deepEqual([after.summary.open.total, after.summary.published.ideas, after.next.items.length], [0, 1, 0])
   assert.deepEqual([after.series[0].name, after.series[0].posted], ['Renamed', 1])
   assert.equal(after.balance.recent.rows.find((row) => row.id === 'humor').count, 1)
   assert.equal(after.rhythm.find((goal) => goal.platform === 'ig-reel').count, 1)

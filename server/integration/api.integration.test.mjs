@@ -652,7 +652,10 @@ test('posted: an idea moves from scheduled to posted with preview and approval, 
   const ref = created.commit.body.created[0].ref
   const posted = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, phase: 'posted' })
   conforms('/api/v1/content-ideas/{id}', 'patch', 200, posted.preview.body)
-  assert.deepEqual(posted.preview.body.changes.map((c) => [c.field, c.current, c.proposed]), [['phase', 'scheduled', 'posted']])
+  // Posted marks its platform posted today (the test clock's date), shown in the preview like any other change.
+  assert.deepEqual(posted.preview.body.changes.map((c) => c.change_id), ['publications.tiktok', 'phase'])
+  assert.deepEqual(posted.preview.body.changes[0].proposed, { platform: 'tiktok', status: 'posted', published_date: '2026-12-20', url: null, date_verified: true })
+  assert.deepEqual(posted.preview.body.changes[1], { change_id: 'phase', field: 'phase', action: 'replace', current: 'scheduled', proposed: 'posted' })
   assert.equal(posted.commit.status, 200)
   const idea = (await call(`/api/v1/content-ideas/${ref}`)).body
   conforms('/api/v1/content-ideas/{id}', 'get', 200, idea)
@@ -681,7 +684,7 @@ test('dashboard: built from the website’s one planner load, it matches records
   assert.equal(created.commit.status, 201)
   const load = async () => (await site('/api/planner')).body.cards
   let data = dashboard(await load(), { today })
-  assert.deepEqual([data.summary.published.total, data.summary.open.total, data.summary.open.high, data.summary.due.total, data.summary.due.scheduled, data.summary.footage.filmed], [1, 3, 1, 1, 1, 1])
+  assert.deepEqual([data.summary.published.ideas, data.summary.open.total, data.summary.open.high, data.summary.due.total, data.summary.due.scheduled, data.summary.footage.filmed], [1, 3, 1, 1, 1, 1])
   assert.deepEqual(data.next.items.map((item) => [item.card.title, item.overdue, item.step.label]), [['Nara walk', true, 'Edit'], ['Osaka carousel', false, 'Scheduled']])
   assert.ok(data.next.items.every((item) => /^IDEA-\d{3}$/.test(item.card.ref)))
   assert.deepEqual(data.rhythm.map((goal) => goal.count), [1, 0])
@@ -693,7 +696,7 @@ test('dashboard: built from the website’s one planner load, it matches records
   const posted = await approve(`/api/v1/content-ideas/${nara.ref}`, 'PATCH', { expected_version: nara.version, phase: 'posted', target_post_date: today })
   assert.equal(posted.commit.status, 200)
   data = dashboard(await load(), { today })
-  assert.deepEqual([data.summary.published.total, data.summary.open.total, data.next.items.length], [2, 2, 1])
+  assert.deepEqual([data.summary.published.ideas, data.summary.open.total, data.next.items.length], [2, 2, 1])
   assert.equal(data.series[0].posted, 2)
 
   // The dashboard reads nothing the website's sign-in doesn't allow: another account gets no cards at all.
@@ -701,4 +704,88 @@ test('dashboard: built from the website’s one planner load, it matches records
   const cards = await (await fake.fetchImpl(`${fake.env.SUPABASE_URL}/rest/v1/rpc/studio_read_cards`, { method: 'POST', headers: { apikey: fake.env.SUPABASE_ANON_KEY, Authorization: `Bearer user:${stranger}` }, body: '{}' })).json()
   assert.deepEqual(dashboard(cards.map((row) => row.data || row), { today }).summary.open.total, 0)
   assert.equal((await call('/api/v1/content-ideas')).status, 200) // the API is unchanged
+})
+
+test('per-platform publishing: preview and approval, one platform at a time, version checks, and the website agrees', async () => {
+  const { approve, call, site } = await setup()
+  const created = await approve('/api/v1/content-ideas', 'POST', { title: 'Penang street food', platforms: ['tiktok', 'ig-reel', 'blog'], phase: 'production' })
+  const ref = created.commit.body.created[0].ref
+  const read = async () => (await call(`/api/v1/content-ideas/${ref}`)).body
+
+  // TikTok first (today by default), with a link.
+  const tiktok = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, publications: [{ platform: 'tiktok', status: 'posted', url: 'https://www.tiktok.com/@me/video/1' }] })
+  conforms('/api/v1/content-ideas/{id}', 'patch', 200, tiktok.preview.body)
+  assert.deepEqual(tiktok.preview.body.changes.map((change) => change.change_id), ['publications.tiktok'])
+  assert.equal(tiktok.commit.status, 200)
+  let idea = await read()
+  conforms('/api/v1/content-ideas/{id}', 'get', 200, idea)
+  assert.equal(idea.publishing.publication_status, 'partially-posted')
+  assert.equal(idea.publishing.phase, 'production')
+  assert.deepEqual(idea.publishing.publications[0], { platform: 'tiktok', status: 'posted', published_date: '2026-12-20', url: 'https://www.tiktok.com/@me/video/1', date_verified: true })
+
+  // A stale update is refused; a commit without approval changes nothing.
+  const stale = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 1, publications: [{ platform: 'blog', status: 'posted' }], mode: 'preview' } })
+  assert.equal(stale.status, 409)
+  const unapproved = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 2, publications: [{ platform: 'blog', status: 'posted' }], mode: 'commit' } })
+  assert.notEqual(unapproved.status, 200)
+  assert.equal((await read()).publishing.publications[2].status, 'not-posted')
+
+  // Instagram a week earlier (a historical post), then the blog: the idea is Posted, each date kept.
+  await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 2, publications: [{ platform: 'ig-reel', status: 'posted', published_date: '2026-12-13' }] })
+  const blog = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 3, publications: [{ platform: 'blog', status: 'posted', published_date: '2026-12-19' }] })
+  assert.deepEqual(blog.preview.body.changes.map((change) => change.change_id), ['publications.blog', 'phase'])
+  idea = await read()
+  assert.deepEqual([idea.publishing.publication_status, idea.publishing.phase], ['posted', 'posted'])
+  assert.deepEqual(idea.publishing.publications.map((item) => item.published_date), ['2026-12-20', '2026-12-13', '2026-12-19'])
+  assert.deepEqual((await call('/api/v1/content-ideas?publication_status=posted')).body.items.map((item) => item.ref), [ref])
+
+  // The website shows the same and can change one platform without touching the others.
+  const card = (await site('/api/planner')).body.cards.find((c) => c.ref === ref)
+  assert.deepEqual(Object.keys(card.publications), ['tiktok', 'ig-reel', 'blog'])
+  const edited = { ...card, publications: { ...card.publications, blog: { ...card.publications.blog, date: '2026-12-18' } } }
+  assert.equal((await site('/api/planner', { method: 'PUT', body: { save: [edited], remove: [] } })).status, 200)
+  idea = await read()
+  assert.deepEqual(idea.publishing.publications.map((item) => item.published_date), ['2026-12-20', '2026-12-13', '2026-12-18'])
+})
+
+test('migration: posted ideas saved before per-platform publishing keep everything and get provisional, unverified dates', async () => {
+  const before = `insert into public.studio_cards (id, data) values
+    ('single', '{"id":"single","kind":"content","title":"Single","phase":"posted","platform":"ig-reel","postDate":"2026-11-30","caption":"Keep","rank":2000,"created":"2026-11-01T00:00:00Z"}'),
+    ('multi', '{"id":"multi","kind":"content","title":"Multi","phase":"posted","platforms":["tiktok","blog"],"postDate":"2026-11-30","created":"2026-11-02T00:00:00Z"}'),
+    ('undated', '{"id":"undated","kind":"content","title":"Undated","phase":"posted","platforms":["ig-post"],"created":"2026-11-03T00:00:00Z"}'),
+    ('draft', '{"id":"draft","kind":"content","title":"Draft","phase":"script","platforms":["tiktok"],"postDate":"2027-01-10","created":"2026-11-04T00:00:00Z"}')`
+  const { approve, call, site } = await setup({ before })
+  const get = async (ref) => (await call(`/api/v1/content-ideas/${ref}`)).body
+  const single = await get('IDEA-001')
+  assert.deepEqual(single.publishing.publications, [{ platform: 'ig-reel', status: 'posted', published_date: '2026-11-30', url: null, date_verified: false }])
+  assert.deepEqual([single.creative.caption, single.rank, single.publishing.platforms, single.publishing.target_post_date], ['Keep', 1, ['ig-reel'], '2026-11-30'])
+  const multi = await get('IDEA-002')
+  assert.deepEqual(multi.publishing.publications.map((item) => [item.platform, item.status, item.published_date]), [['tiktok', 'posted', null], ['blog', 'posted', null]])
+  assert.equal((await get('IDEA-003')).publishing.publications[0].published_date, null)
+  assert.equal((await get('IDEA-004')).publishing.publication_status, 'not-posted')
+
+  // Confirming a date through the API makes it verified; the website sees the carried-over flag until then.
+  const cards = Object.fromEntries((await site('/api/planner')).body.cards.map((card) => [card.title, card]))
+  assert.equal(cards.Single.publications['ig-reel'].verified, false)
+  const confirm = await approve('/api/v1/content-ideas/IDEA-001', 'PATCH', { expected_version: single.version, publications: [{ platform: 'ig-reel', published_date: '2026-11-30' }] })
+  assert.equal(confirm.commit.status, 200)
+  assert.equal((await get('IDEA-001')).publishing.publications[0].date_verified, true)
+
+  // Dashboard: unique ideas versus platform posts, dated by real publication dates only.
+  const { dashboard } = await import('../../shared/dashboard.mjs')
+  const data = dashboard((await site('/api/planner')).body.cards, { today: '2026-12-05' })
+  assert.deepEqual([data.summary.published.ideas, data.summary.published.posts], [3, 4])
+  assert.equal(data.balance.recent.total, 1) // only Single has a date; Multi and Undated aren't given one
+  assert.equal(data.balance.recent.undated, 2)
+})
+
+test('older clients: an integration sending only "phase": "posted" still works and every platform gets a date', async () => {
+  const { approve, call } = await setup()
+  const created = await approve('/api/v1/content-ideas', 'POST', { title: 'Old connector', platform: 'tiktok' })
+  const ref = created.commit.body.created[0].ref
+  const posted = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, phase: 'posted' })
+  assert.equal(posted.commit.status, 200)
+  const idea = (await call(`/api/v1/content-ideas/${ref}`)).body
+  assert.deepEqual(idea.publishing.publications, [{ platform: 'tiktok', status: 'posted', published_date: '2026-12-20', url: null, date_verified: true }])
+  assert.equal((await call('/api/v1/content-ideas?scheduled=true')).body.items.length, 1)
 })

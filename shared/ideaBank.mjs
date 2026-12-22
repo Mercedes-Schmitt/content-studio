@@ -1,6 +1,7 @@
 // The idea bank's rules: search, filters, the quick-filter counts, what an idea needs next, and series housekeeping.
 // Plain functions with no page code, so they can be tested on their own.
 import { FOOTAGE, PHASES, PLATFORMS, isDonePhase, labelOf } from './plannerFields.mjs'
+import { ideaPublicationStatus } from './publishing.mjs'
 
 const RANK = { high: 0, medium: 1, low: 2 }
 const isOpen = (card) => !isDonePhase(card.phase)
@@ -17,6 +18,7 @@ export const quickCounts = (cards) => Object.fromEntries(QUICK_FILTERS.map((filt
 
 // What the idea needs next, shown on its card: filming or editing when the footage status says so, otherwise its phase.
 export function nextAction(card) {
+  if (ideaPublicationStatus(card) === 'partially-posted') return { id: 'partial', label: 'Partially posted' }
   if (!isOpen(card)) return { id: card.phase, label: labelOf(PHASES, card.phase) }
   if (card.footage === 'not-filmed') return { id: 'film', label: 'To film' }
   if (card.footage === 'partial') return { id: 'film', label: 'Finish filming' }
@@ -107,7 +109,7 @@ export function withoutSeries(cards, seriesId, stamp) {
 
 // What a new idea starts with (the New idea page, Paste a list and the API): only the title is needed.
 export const IDEA_DEFAULTS = {
-  kind: 'content', phase: 'concept', priority: 'medium', types: [], platforms: [], postDate: '',
+  kind: 'content', phase: 'concept', priority: 'medium', types: [], platforms: [], publications: {}, postDate: '',
   inspiration: '', hooks: [], caption: '', music: '', script: '', notes: '',
 }
 
@@ -130,7 +132,7 @@ export function finishedIdea(draft) {
 }
 
 const EDITABLE = ['title', 'inspiration', 'destination', 'seriesId', 'pillar', 'effort', 'hooks', 'preferredHook', 'caption', 'script', 'music',
-  'types', 'footage', 'shots', 'notes', 'platforms', 'phase', 'priority', 'postDate', 'ideaDate']
+  'types', 'footage', 'shots', 'notes', 'platforms', 'publications', 'phase', 'priority', 'postDate', 'ideaDate']
 
 /** Whether the page has changes that haven't been saved, comparing what would be saved with what was loaded. */
 export function hasUnsavedChanges(draft, saved) {

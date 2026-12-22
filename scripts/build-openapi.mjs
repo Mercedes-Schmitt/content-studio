@@ -4,6 +4,10 @@
 //   npm run api:docs -- --check  fails if the committed file is out of date (run by the tests)
 import { readFileSync, writeFileSync } from 'node:fs'
 import { IDEA_FIELDS, GROUPS, PROTECTED_FIELDS, SUMMARY_FIELDS } from '../server/api/fields.mjs'
+import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, URL_MAX } from '../shared/publishing.mjs'
+import { PLATFORMS } from '../shared/plannerFields.mjs'
+const PLATFORM_IDS = PLATFORMS.map((p) => p.id)
+const PUBLICATION_STATUS_IDS = PUBLICATION_STATUSES.map((s) => s.id)
 import { LIST_PARAMS, MAX_BATCH, MAX_PAGE_SIZE, PAGE_SIZE } from '../server/api/ideas.mjs'
 import { PREVIEW_MINUTES } from '../server/api/preview.mjs'
 import { MAX_BODY } from '../server/api/handler.mjs'
@@ -25,11 +29,35 @@ function valueSchema(field) {
     case 'series': return { type: 'string', description: 'A series id from GET /api/v1/content-metadata.' }
     case 'strings': return { type: 'array', items: { type: 'string', maxLength: field.max }, maxItems: field.maxItems }
     case 'shots': return { type: 'array', maxItems: field.maxItems, items: { oneOf: [{ type: 'string', maxLength: field.max }, { ...SHOT, properties: { ...SHOT.properties, text: { type: 'string', maxLength: field.max } } }] } }
+    case 'publications': return { type: 'array', items: PUBLICATION_INPUT }
     default: throw new Error(field.type)
   }
 }
+// Publication details for one platform: as sent (only what changes) and as returned.
+const PUBLICATION_INPUT = {
+  type: 'object', additionalProperties: false, required: ['platform'],
+  properties: {
+    platform: { type: 'string', enum: PLATFORM_IDS, description: 'Must be one of the idea’s platforms (after this request).' },
+    status: { type: 'string', enum: PUBLICATION_STATUS_IDS, description: 'posted with no published_date (and none recorded) uses today.' },
+    published_date: { type: ['string', 'null'], format: 'date', description: 'When it actually went out on this platform. Not after today. null clears it.' },
+    url: { type: ['string', 'null'], maxLength: URL_MAX, description: 'Link to the post (https://...). null clears it.' },
+  },
+}
+const PUBLICATION_OUTPUT = {
+  type: 'object', additionalProperties: false, required: ['platform', 'status', 'published_date', 'url', 'date_verified'],
+  properties: {
+    platform: { type: 'string', enum: PLATFORM_IDS },
+    status: { type: 'string', enum: PUBLICATION_STATUS_IDS },
+    published_date: { type: ['string', 'null'], format: 'date', description: 'Only while status is posted.' },
+    url: { type: ['string', 'null'] },
+    date_verified: { type: ['boolean', 'null'], description: 'false: carried over from the target post date when per-platform publishing was introduced, not confirmed yet. null when there is no date.' },
+  },
+}
+const IDEA_PUBLICATION_STATUS = { type: 'string', enum: IDEA_PUBLICATION_STATUSES.map((status) => status.id), description: 'Worked out from the platforms: posted on every platform, partially-posted on some, scheduled (none posted, one scheduled) or not-posted.' }
 // What a field holds when that isn't obvious from its name.
 const FIELD_NOTES = {
+  publications: 'Where the idea has been published, one entry per platform it is for. Updates change only the platforms and fields sent (a platform not listed is left alone). Adding a platform never changes the others.',
+  phase: 'Creative phase. "posted" follows the platforms: it is set when every platform is posted. Setting it marks every platform posted (today unless a date is recorded); moving away from it marks them scheduled.',
   platforms: 'Every platform the idea is for: none, one or several (each once). "blog" is an article on the blog. The idea still has one phase, post date, caption, script and shot list.',
   caption: 'The post caption. On an idea only for the blog (platforms ["blog"]), the article draft (the website labels it "Article draft").',
   script: 'The script or voice over. On an idea only for the blog, the article outline (the website labels it "Article outline").',
@@ -54,6 +82,7 @@ const inputProperties = (clearing) => Object.fromEntries(IDEA_FIELDS.map((field)
 function outputSchema(field) {
   if (field.name === 'series_id') return nullable({ type: 'object', additionalProperties: false, required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: ['string', 'null'] } } })
   if (field.type === 'shots') return { type: 'array', items: { ...SHOT, required: ['id', 'text', 'done'] } }
+  if (field.type === 'publications') return { type: 'array', items: PUBLICATION_OUTPUT }
   const schema = valueSchema(field)
   return schema.type === 'array' ? schema : nullable(schema)
 }
@@ -61,6 +90,7 @@ const groupSchema = (group) => {
   const properties = {}
   for (const field of IDEA_FIELDS.filter((item) => item.group === group)) {
     properties[field.name === 'series_id' ? 'series' : field.name] = outputSchema(field)
+    if (field.name === 'publications') properties.publication_status = IDEA_PUBLICATION_STATUS
     if (field.name === 'shot_list') properties.shot_list_progress = { type: 'object', additionalProperties: false, required: ['done', 'total'], properties: { done: { type: 'integer' }, total: { type: 'integer' } } }
   }
   return { type: 'object', additionalProperties: false, properties }
@@ -73,6 +103,7 @@ const summaryProperties = () => {
     if (byName[name]) out[name] = valueSchema(byName[name])
     else if (name === 'created_at' || name === 'updated_at') out[name] = { type: 'string', format: 'date-time' }
     else if (name === 'version') out[name] = { type: ['integer', 'null'] }
+    else if (name === 'publication_status') out[name] = IDEA_PUBLICATION_STATUS
     else if (name === 'rank') out[name] = { type: ['integer', 'null'], description: 'Position in your backlog (1 = top), as shown on the website. Changes when ideas are re-ranked; use ref to refer to an idea permanently.' }
     else out[name] = { type: 'boolean' }
   }
@@ -107,6 +138,7 @@ const LIST_PARAM_DOCS = {
   updated_from: 'Updated on or after (use for incremental sync).',
   updated_since: 'Same as updated_from.',
   updated_to: 'Updated on or before.',
+  publication_status: 'Comma-separated: not-posted, scheduled, partially-posted, posted (worked out from each platform).',
   scheduled: 'true: nothing left to do (phase "scheduled" or "posted"); false: still being worked on. Use phase=scheduled or phase=posted for just one.',
   sort: 'rank (your backlog order, 1 first), created, updated (default), post_date or priority.',
   order: 'asc or desc (default desc; asc for rank, priority and post_date).',
@@ -131,6 +163,7 @@ export function buildSpec() {
       added: { description: 'What an append adds (items already there are skipped).' },
       replaces_creative_content: { type: 'boolean', description: 'true when existing creative writing would be replaced: make sure the person has seen it.' },
       reason: { type: 'string' },
+      platform: { type: 'string', description: 'For a publications change: which platform.' },
     },
   }
   return {
@@ -147,6 +180,7 @@ export function buildSpec() {
         `Requests are limited to ${MAX_BODY / 1024} KB and 120 per minute per credential.`,
         'Optional text fields left empty are omitted from list summaries and null in full ideas.',
         'An idea can be for any number of platforms (platforms: a list of ids, e.g. ["tiktok", "blog"]); it is still one idea with one phase, post date, caption, script and shot list. The older single "platform" field is still accepted on writes (deprecated) and never removes a platform.',
+        'Each platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.',
         'Blog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata).',
       ].join('\n\n'),
     },
@@ -259,9 +293,9 @@ export function buildSpec() {
         },
         Metadata: {
           type: 'object', additionalProperties: false,
-          required: ['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts', 'field_labels', 'limits', 'series', 'destinations'],
+          required: ['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts', 'publication_statuses', 'idea_publication_statuses', 'field_labels', 'limits', 'series', 'destinations'],
           properties: {
-            ...Object.fromEntries(['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts'].map((name) => [name, { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'label'], properties: { id: { type: 'string' }, label: { type: 'string' } } } }])),
+            ...Object.fromEntries(['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts', 'publication_statuses', 'idea_publication_statuses'].map((name) => [name, { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'label'], properties: { id: { type: 'string' }, label: { type: 'string' } } } }])),
             field_labels: { type: 'object', description: 'By platform id: the names the website shows for caption and script on that platform\'s ideas, e.g. blog → Article draft / Article outline. Platforms not listed use Caption / Script.', additionalProperties: { type: 'object', additionalProperties: false, required: ['caption', 'script'], properties: { caption: { type: 'string' }, script: { type: 'string' } } } },
             limits: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { max_length: { type: 'integer' }, max_items: { type: 'integer' } } } },
             series: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' } } } },

@@ -164,3 +164,32 @@ test('posted is kept as a phase; cards from before phases with the old "posted" 
   ])
   assert.deepEqual([posted.phase, oldPosted.phase, oldReady.phase, bad.phase], ['posted', 'posted', 'scheduled', 'concept'])
 })
+
+test('existing posted ideas get per-platform details once, and everything else about them is kept', () => {
+  const old = [
+    { id: 'one', kind: 'content', title: 'Single', phase: 'posted', platform: 'ig-reel', postDate: '2026-11-30', caption: 'Keep me', rank: 3000, hooks: ['Hook'] },
+    { id: 'many', kind: 'content', title: 'Multi', phase: 'posted', platforms: ['tiktok', 'blog'], postDate: '2026-11-30' },
+    { id: 'none', kind: 'content', title: 'No date', phase: 'posted', platforms: ['ig-post'] },
+    { id: 'open', kind: 'content', title: 'Not posted', phase: 'scheduled', platforms: ['tiktok'], postDate: '2026-12-30' },
+  ]
+  const [one, many, none, open] = cleanCards(old)
+  assert.deepEqual(one.publications, { 'ig-reel': { status: 'posted', date: '2026-11-30', url: '', verified: false } })
+  assert.deepEqual([one.platforms, one.caption, one.rank, one.hooks, one.postDate, one.phase], [['ig-reel'], 'Keep me', 3000, ['Hook'], '2026-11-30', 'posted'])
+  assert.deepEqual(many.publications, { tiktok: { status: 'posted', date: '', url: '', verified: true }, blog: { status: 'posted', date: '', url: '', verified: true } })
+  assert.deepEqual(none.publications, { 'ig-post': { status: 'posted', date: '', url: '', verified: true } })
+  assert.deepEqual([open.publications, open.phase], [{}, 'scheduled'])
+  // Cleaning again changes nothing (the carried-over date stays unverified until confirmed).
+  assert.deepEqual(cleanCards([one, many, none, open]), [one, many, none, open])
+})
+
+test('the Posted phase always matches the platforms when cards are saved', () => {
+  const [stale, complete, bare] = cleanCards([
+    // An out-of-date page picked Posted but its platforms aren't all posted: back to Scheduled.
+    { id: 'a', kind: 'content', title: 'A', phase: 'posted', platforms: ['tiktok', 'blog'], publications: { tiktok: { status: 'posted', date: '2026-12-01' } } },
+    // Every platform posted: Posted.
+    { id: 'b', kind: 'content', title: 'B', phase: 'production', platforms: ['tiktok'], publications: { tiktok: { status: 'posted', date: '2026-12-01' } } },
+    // No platforms: the phase picked stays.
+    { id: 'c', kind: 'content', title: 'C', phase: 'posted', platforms: [], publications: {} },
+  ])
+  assert.deepEqual([stale.phase, complete.phase, bare.phase], ['scheduled', 'posted', 'posted'])
+})

@@ -184,7 +184,7 @@ export async function handleApi(request, env = {}, deps = {}) {
     const conflict = () => new ApiError(409, 'version_conflict', `The idea is now at version ${row.version} (you sent ${body.expected_version}). Get it again before changing it.`)
     if (mode === 'preview') {
       if (stale) throw conflict()
-      const plan = planUpdate(body, row, rows, { newId, now: nowIso })
+      const plan = planUpdate(body, row, rows, { newId, now: nowIso, today: localToday(env.STUDIO_TIMEZONE, new Date(nowMs)) })
       if (!plan.changes.length) return reply(200, { mode: 'preview', id: row.card.id, ref: row.ref, version: row.version, changes: [], ...(plan.skipped.length && { skipped: plan.skipped }), message: 'Nothing would change.' })
       const preview = await signPreview(secret, { credentialId: who.credential_id, operation, version: row.version, changeIds: plan.changeIds, now: nowMs })
       return reply(200, {
@@ -204,7 +204,7 @@ export async function handleApi(request, env = {}, deps = {}) {
       const replay = await db.write('update_idea', [{ op: 'update', card: row.card, expected_version: body.expected_version, fields: [] }], { key: idemKey, hash })
       return commitReply(replay.result[0], true)
     }
-    const plan = planUpdate(body, row, rows, { newId, now: nowIso, exclude: body.exclude || [] })
+    const plan = planUpdate(body, row, rows, { newId, now: nowIso, today: localToday(env.STUDIO_TIMEZONE, new Date(nowMs)), exclude: body.exclude || [] })
     if (!plan.changes.length) throw new ApiError(400, 'nothing_to_do', 'Nothing would change.')
     const fields = [...new Set(plan.changes.map((change) => change.field))]
     const result = await db.write('update_idea', [{ op: 'update', card: plan.card, expected_version: body.expected_version, fields }], idemKey ? { key: idemKey, hash } : null)

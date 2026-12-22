@@ -3,7 +3,7 @@
   "info": {
     "title": "Content Studio API",
     "version": "1.0.0",
-    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas.\n\nAn idea can be for any number of platforms (platforms: a list of ids, e.g. [\"tiktok\", \"blog\"]); it is still one idea with one phase, post date, caption, script and shot list. The older single \"platform\" field is still accepted on writes (deprecated) and never removes a platform.\n\nBlog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata)."
+    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas.\n\nAn idea can be for any number of platforms (platforms: a list of ids, e.g. [\"tiktok\", \"blog\"]); it is still one idea with one phase, post date, caption, script and shot list. The older single \"platform\" field is still accepted on writes (deprecated) and never removes a platform.\n\nEach platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.\n\nBlog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata)."
   },
   "servers": [
     {
@@ -179,6 +179,15 @@
             }
           },
           {
+            "name": "publication_status",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated: not-posted, scheduled, partially-posted, posted (worked out from each platform).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "scheduled",
             "in": "query",
             "required": false,
@@ -239,7 +248,7 @@
             "name": "fields",
             "in": "query",
             "required": false,
-            "description": "Comma-separated subset of: rank, title, destination, series_id, platforms, phase, priority, content_types, content_pillar, footage_status, estimated_effort, target_post_date, created_at, updated_at, version, has_hooks, has_caption, has_script, has_shot_list. id and ref are always returned.",
+            "description": "Comma-separated subset of: rank, title, destination, series_id, platforms, phase, priority, content_types, content_pillar, footage_status, estimated_effort, target_post_date, publication_status, created_at, updated_at, version, has_hooks, has_caption, has_script, has_shot_list. id and ref are always returned.",
             "schema": {
               "type": "string"
             }
@@ -454,6 +463,56 @@
                         "uniqueItems": true,
                         "description": "Every platform the idea is for: none, one or several (each once). \"blog\" is an article on the blog. The idea still has one phase, post date, caption, script and shot list. Can also be added to with \"append\"."
                       },
+                      "publications": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "platform"
+                          ],
+                          "properties": {
+                            "platform": {
+                              "type": "string",
+                              "enum": [
+                                "tiktok",
+                                "ig-reel",
+                                "ig-post",
+                                "yt-short",
+                                "yt-long",
+                                "blog"
+                              ],
+                              "description": "Must be one of the idea’s platforms (after this request)."
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "not-posted",
+                                "scheduled",
+                                "posted"
+                              ],
+                              "description": "posted with no published_date (and none recorded) uses today."
+                            },
+                            "published_date": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "format": "date",
+                              "description": "When it actually went out on this platform. Not after today. null clears it."
+                            },
+                            "url": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "maxLength": 500,
+                              "description": "Link to the post (https://...). null clears it."
+                            }
+                          }
+                        },
+                        "description": "Where the idea has been published, one entry per platform it is for. Updates change only the platforms and fields sent (a platform not listed is left alone). Adding a platform never changes the others."
+                      },
                       "phase": {
                         "type": "string",
                         "enum": [
@@ -462,7 +521,8 @@
                           "production",
                           "scheduled",
                           "posted"
-                        ]
+                        ],
+                        "description": "Creative phase. \"posted\" follows the platforms: it is set when every platform is posted. Setting it marks every platform posted (today unless a date is recorded); moving away from it marks them scheduled."
                       },
                       "priority": {
                         "type": "string",
@@ -689,6 +749,56 @@
                               "uniqueItems": true,
                               "description": "Every platform the idea is for: none, one or several (each once). \"blog\" is an article on the blog. The idea still has one phase, post date, caption, script and shot list. Can also be added to with \"append\"."
                             },
+                            "publications": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "platform"
+                                ],
+                                "properties": {
+                                  "platform": {
+                                    "type": "string",
+                                    "enum": [
+                                      "tiktok",
+                                      "ig-reel",
+                                      "ig-post",
+                                      "yt-short",
+                                      "yt-long",
+                                      "blog"
+                                    ],
+                                    "description": "Must be one of the idea’s platforms (after this request)."
+                                  },
+                                  "status": {
+                                    "type": "string",
+                                    "enum": [
+                                      "not-posted",
+                                      "scheduled",
+                                      "posted"
+                                    ],
+                                    "description": "posted with no published_date (and none recorded) uses today."
+                                  },
+                                  "published_date": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "format": "date",
+                                    "description": "When it actually went out on this platform. Not after today. null clears it."
+                                  },
+                                  "url": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "maxLength": 500,
+                                    "description": "Link to the post (https://...). null clears it."
+                                  }
+                                }
+                              },
+                              "description": "Where the idea has been published, one entry per platform it is for. Updates change only the platforms and fields sent (a platform not listed is left alone). Adding a platform never changes the others."
+                            },
                             "phase": {
                               "type": "string",
                               "enum": [
@@ -697,7 +807,8 @@
                                 "production",
                                 "scheduled",
                                 "posted"
-                              ]
+                              ],
+                              "description": "Creative phase. \"posted\" follows the platforms: it is set when every platform is posted. Setting it marks every platform posted (today unless a date is recorded); moving away from it marks them scheduled."
                             },
                             "priority": {
                               "type": "string",
@@ -846,7 +957,7 @@
             "name": "fields",
             "in": "query",
             "required": false,
-            "description": "Only these fields (comma-separated): title, inspiration, destination, series_id, content_pillar, estimated_effort, hooks, preferred_hook, caption, script, music, content_types, footage_status, shot_list, notes, platforms, phase, priority, target_post_date, idea_date.",
+            "description": "Only these fields (comma-separated): title, inspiration, destination, series_id, content_pillar, estimated_effort, hooks, preferred_hook, caption, script, music, content_types, footage_status, shot_list, notes, platforms, publications, phase, priority, target_post_date, idea_date.",
             "schema": {
               "type": "string"
             }
@@ -1169,6 +1280,56 @@
                     ],
                     "description": "Every platform the idea is for: none, one or several (each once). \"blog\" is an article on the blog. The idea still has one phase, post date, caption, script and shot list. Can also be added to with \"append\". null clears it."
                   },
+                  "publications": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "platform"
+                      ],
+                      "properties": {
+                        "platform": {
+                          "type": "string",
+                          "enum": [
+                            "tiktok",
+                            "ig-reel",
+                            "ig-post",
+                            "yt-short",
+                            "yt-long",
+                            "blog"
+                          ],
+                          "description": "Must be one of the idea’s platforms (after this request)."
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "not-posted",
+                            "scheduled",
+                            "posted"
+                          ],
+                          "description": "posted with no published_date (and none recorded) uses today."
+                        },
+                        "published_date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "date",
+                          "description": "When it actually went out on this platform. Not after today. null clears it."
+                        },
+                        "url": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "maxLength": 500,
+                          "description": "Link to the post (https://...). null clears it."
+                        }
+                      }
+                    },
+                    "description": "Where the idea has been published, one entry per platform it is for. Updates change only the platforms and fields sent (a platform not listed is left alone). Adding a platform never changes the others."
+                  },
                   "phase": {
                     "type": "string",
                     "enum": [
@@ -1177,7 +1338,8 @@
                       "production",
                       "scheduled",
                       "posted"
-                    ]
+                    ],
+                    "description": "Creative phase. \"posted\" follows the platforms: it is set when every platform is posted. Setting it marks every platform posted (today unless a date is recorded); moving away from it marks them scheduled."
                   },
                   "priority": {
                     "type": "string",
@@ -1781,6 +1943,16 @@
             "type": "string",
             "format": "date"
           },
+          "publication_status": {
+            "type": "string",
+            "enum": [
+              "not-posted",
+              "scheduled",
+              "partially-posted",
+              "posted"
+            ],
+            "description": "Worked out from the platforms: posted on every platform, partially-posted on some, scheduled (none posted, one scheduled) or not-posted."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -2093,6 +2265,72 @@
                 },
                 "uniqueItems": true
               },
+              "publications": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "platform",
+                    "status",
+                    "published_date",
+                    "url",
+                    "date_verified"
+                  ],
+                  "properties": {
+                    "platform": {
+                      "type": "string",
+                      "enum": [
+                        "tiktok",
+                        "ig-reel",
+                        "ig-post",
+                        "yt-short",
+                        "yt-long",
+                        "blog"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "not-posted",
+                        "scheduled",
+                        "posted"
+                      ]
+                    },
+                    "published_date": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "format": "date",
+                      "description": "Only while status is posted."
+                    },
+                    "url": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "date_verified": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ],
+                      "description": "false: carried over from the target post date when per-platform publishing was introduced, not confirmed yet. null when there is no date."
+                    }
+                  }
+                }
+              },
+              "publication_status": {
+                "type": "string",
+                "enum": [
+                  "not-posted",
+                  "scheduled",
+                  "partially-posted",
+                  "posted"
+                ],
+                "description": "Worked out from the platforms: posted on every platform, partially-posted on some, scheduled (none posted, one scheduled) or not-posted."
+              },
               "phase": {
                 "type": [
                   "string",
@@ -2177,6 +2415,10 @@
           },
           "reason": {
             "type": "string"
+          },
+          "platform": {
+            "type": "string",
+            "description": "For a publications change: which platform."
           }
         }
       },
@@ -2330,6 +2572,16 @@
                     "target_post_date": {
                       "type": "string",
                       "format": "date"
+                    },
+                    "publication_status": {
+                      "type": "string",
+                      "enum": [
+                        "not-posted",
+                        "scheduled",
+                        "partially-posted",
+                        "posted"
+                      ],
+                      "description": "Worked out from the platforms: posted on every platform, partially-posted on some, scheduled (none posted, one scheduled) or not-posted."
                     },
                     "created_at": {
                       "type": "string",
@@ -2586,6 +2838,8 @@
           "content_pillars",
           "footage_statuses",
           "estimated_efforts",
+          "publication_statuses",
+          "idea_publication_statuses",
           "field_labels",
           "limits",
           "series",
@@ -2707,6 +2961,44 @@
             }
           },
           "estimated_efforts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "publication_statuses": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "idea_publication_statuses": {
             "type": "array",
             "items": {
               "type": "object",

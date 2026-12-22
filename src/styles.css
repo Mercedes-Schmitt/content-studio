@@ -167,8 +167,36 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .hint { margin: 0; color: var(--muted-light); font-size: 13px; }
 .platform-icon { flex: none; vertical-align: -3px; }
 .platform-label { display: inline-flex; align-items: center; gap: 6px; }
-.platform-icons { display: inline-flex; flex: none; align-items: center; gap: 4px; }
+.platform-icons { display: inline-flex; flex: none; align-items: center; gap: 6px; }
+/* Publication marks on platform icons: a tick when posted, a dot when scheduled (the name and status are read out). */
+.pub-icon { position: relative; display: inline-flex; }
+.pub-icon.pub-posted::after, .pub-icon.pub-scheduled::after { content: ""; position: absolute; right: -4px; bottom: -3px; width: 9px; height: 9px; border: 1.5px solid var(--white); border-radius: 50%; }
+.pub-icon.pub-posted::after { background: #1d7a50 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 5.2 4 7l4-4.2' fill='none' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E") center / 100% no-repeat; }
+.pub-icon.pub-scheduled::after { background: #c99a00; }
 .pill-pick .tick { margin-left: 8px; }
+/* Where it's published: one row per platform (status, date, link). Stacks on phones. */
+.pub-list { display: grid; gap: 10px; margin: 0; padding: 0; border: 0; }
+.pub-list legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.pub-status { padding: 2px 10px; border-radius: 999px; background: #eceaef; color: var(--muted-light); font: 600 12px var(--font-sans); letter-spacing: 0; text-transform: none; }
+.pub-status-posted { background: #ddf3e8; color: #1d6143; }
+.pub-status-partially-posted { background: #fff1c7; color: #6e4800; }
+.pub-status-scheduled { background: #e3ecf8; color: #1f4b82; }
+.pub-row { display: grid; grid-template-columns: 150px 150px 170px minmax(0, 1fr); align-items: end; gap: 8px 12px; padding: 12px; border: 1px solid var(--border-light); border-radius: 12px; background: var(--cloud); }
+.pub-name { display: flex; align-items: center; gap: 8px; align-self: center; font-weight: 600; font-size: 15px; }
+.pub-row label { min-width: 0; }
+.pub-row .pub-url { grid-column: 4; }
+.pub-row select, .pub-row input { width: 100%; min-height: 44px; }
+.pub-unverified { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; grid-column: 1 / -1; margin: 0; color: #6e4800; font-size: 13px; line-height: 1.4; }
+.pub-unverified .link-button { min-height: 36px; }
+.legend-note { color: var(--muted-light); font: 12px var(--font-sans); letter-spacing: 0; text-transform: none; }
+@media (max-width: 900px) {
+  .pub-row { grid-template-columns: 1fr 1fr; }
+  .pub-name { grid-column: 1 / -1; }
+  .pub-row .pub-url { grid-column: 1 / -1; }
+}
+@media (max-width: 400px) {
+  .pub-row { grid-template-columns: 1fr; }
+}
 .type-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .type-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font: 600 12px var(--font-sans); white-space: nowrap; }
 .type-photo { background: #e6eefb; color: #24467a; }
@@ -380,6 +408,7 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .dash-metric-label { color: var(--muted-light); font: 600 12px var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
 .dash-metric-value { font-size: 34px; font-weight: 700; line-height: 1.1; letter-spacing: -0.03em; }
 .dash-metric-note { color: var(--muted-light); font-size: 13px; line-height: 1.4; }
+.dash-metric-unit { font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--muted-light); }
 .dash-columns { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; margin-top: 16px; align-items: start; }
 .dash-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .dash-panel { padding: 16px 18px; border: 1px solid var(--border-light); border-radius: var(--radius-card); background: var(--white); min-width: 0; }
@@ -550,6 +579,7 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .next-step.next-edit { background: #efe4fb; color: #5b2d8c; }
 .next-step.next-scheduled { background: #ddf3e8; color: #1d6143; }
 .next-step.next-posted { background: #e3ecf8; color: #1f4b82; }
+.next-step.next-partial, .next-step.next-post-rest { background: #fff1c7; color: #6e4800; }
 .idea-card-menu { position: absolute; top: 4px; right: 4px; }
 .idea-card-menu .more-button { border-color: transparent; background: transparent; }
 .idea-card-menu .more-button:hover, .idea-card-menu .more-button[aria-expanded="true"] { border-color: var(--border-light); background: var(--cloud); }

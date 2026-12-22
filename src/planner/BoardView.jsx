@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 import { movedPlatforms } from '../../shared/ideaBank.mjs'
-import { PHASES, PLATFORMS, PlatformIcon, PlatformIcons, PriorityBadge, RANK, TypeTags, formatDate } from './bits.jsx'
+import { applyPhase, syncPhase } from '../../shared/publishing.mjs'
+import { PHASES, PLATFORMS, PlatformIcon, PlatformIcons, PriorityBadge, RANK, TypeTags, formatDate, today } from './bits.jsx'
 
 const LANES = [...PLATFORMS.map((platform) => ({ id: platform.id, label: platform.label })), { id: '', label: 'No platform yet' }]
 const byPriority = (a, b) => RANK[a.priority] - RANK[b.priority] || (a.postDate || '9999').localeCompare(b.postDate || '9999')
@@ -20,7 +21,8 @@ export function BoardView({ ideas, onChange, onOpen }) {
     const card = ideas.find((item) => item.id === id)
     if (card) {
       const platforms = movedPlatforms(card.platforms, from, lane)
-      if (card.phase !== phase || platforms !== card.platforms) onChange({ ...card, phase, platforms })
+      // A new platform starts not posted; dropping in the Posted column marks every platform posted (publishing.mjs).
+      if (card.phase !== phase || platforms !== card.platforms) onChange(applyPhase(syncPhase({ ...card, platforms }), phase, today()))
     }
     setDragging(null); setOver('')
   }
@@ -49,7 +51,7 @@ export function BoardView({ ideas, onChange, onOpen }) {
                     <button type="button" className="card-open" onClick={() => onOpen(card)}>
                       <PriorityBadge priority={card.priority} />
                       <strong>{card.title}</strong>
-                      {card.platforms.length > 1 && <PlatformIcons ids={card.platforms} size={14} />}
+                      {card.platforms.length > 1 && <PlatformIcons ids={card.platforms} size={14} card={card} />}
                       <TypeTags types={card.types} />
                       {card.postDate && <span className="due">Posts {formatDate(card.postDate)}</span>}
                     </button>

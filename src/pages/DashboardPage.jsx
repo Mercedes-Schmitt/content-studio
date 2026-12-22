@@ -13,7 +13,7 @@ const ideaHref = (card) => `#planner/idea/${card.id}`
 const bankHref = (filters) => `#planner/ideas?${new URLSearchParams(filters)}`
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 // Next-step tag colours (the film, edit and scheduled ones are the Idea Bank's).
-const STEP_CLASS = { film: 'next-film', 'complete-filming': 'next-film', edit: 'next-edit', scheduled: 'next-scheduled', develop: 'next-develop', 'check-footage': 'next-check', caption: 'next-caption', finalize: 'next-finalize' }
+const STEP_CLASS = { film: 'next-film', 'complete-filming': 'next-film', edit: 'next-edit', scheduled: 'next-scheduled', develop: 'next-develop', 'check-footage': 'next-check', caption: 'next-caption', finalize: 'next-finalize', 'post-rest': 'next-post-rest' }
 const REFRESH_AFTER_MS = 15000
 
 function Ref({ card }) {
@@ -34,14 +34,16 @@ function Panel({ id, title, action, children }) {
 
 function SummaryCards({ summary }) {
   const { published, open, due, footage } = summary
-  const breakdown = [...published.byPlatform.map((row) => `${row.count} ${row.label}`), published.noPlatform && `${published.noPlatform} no platform`].filter(Boolean).join(' · ')
+  const breakdown = published.byPlatform.map((row) => `${row.count} ${row.label}`).join(' · ')
   return (
     <ul className="dash-metrics">
       <li className="dash-metric">
         <a href={bankHref({ phase: 'posted' })}>
           <span className="dash-metric-label">Published</span>
-          <span className="dash-metric-value">{published.total}</span>
-          <span className="dash-metric-note">{published.total ? breakdown : 'Nothing posted yet'}</span>
+          <span className="dash-metric-value">{published.ideas}<span className="dash-metric-unit"> {published.ideas === 1 ? 'idea' : 'ideas'}</span></span>
+          <span className="dash-metric-note">
+            {published.ideas ? <>{plural(published.posts, 'platform post')}{published.partial > 0 && <>, {published.partial} partly posted</>}{breakdown && <><br />{breakdown}</>}</> : 'Nothing posted yet'}
+          </span>
         </a>
       </li>
       <li className="dash-metric">
@@ -86,7 +88,7 @@ function UpNext({ next, today }) {
                 <a className="dash-title" href={ideaHref(card)}>{card.title}</a>
                 <span className="dash-row-meta">
                   <Ref card={card} />
-                  <PlatformIcons ids={card.platforms || []} size={14} />
+                  <PlatformIcons ids={card.platforms || []} size={14} card={card} />
                   {card.phase !== 'scheduled' && <span className={`phase-pill phase-${card.phase}`}>{labelOf(PHASES, card.phase)}</span>}
                   <span className={`next-step ${STEP_CLASS[step.id] || ''}`} title={step.why}>{step.label}<span className="sr-only"> ({step.why})</span></span>
                 </span>
@@ -135,7 +137,7 @@ function SeriesHealth({ series }) {
             <li key={item.id}>
               <a href={bankHref({ series: item.id })}>
                 <span className="dash-series-name">{item.name}</span>
-                <span className="dash-series-counts"><span><strong>{item.posted}</strong> posted</span><span><strong>{item.open}</strong> in progress</span></span>
+                <span className="dash-series-counts"><span><strong>{item.posted}</strong> posted</span>{item.partial > 0 && <span><strong>{item.partial}</strong> partly posted</span>}<span><strong>{item.open}</strong> in progress</span></span>
               </a>
             </li>
           ))}
@@ -164,13 +166,13 @@ function Rhythm({ rhythm }) {
                   <span className="dash-goal-range" style={{ left: at(goal.min), width: `calc(${at(goal.max)} - ${at(goal.min)})` }} />
                   <span className={`dash-goal-fill${goal.reached ? ' reached' : ''}`} style={{ width: at(goal.count) }} />
                 </div>
-                <span className={`dash-goal-status${goal.reached ? ' reached' : ''}`}>{goal.reached && <span aria-hidden="true">✓ </span>}{status}</span>
+                <span className={`dash-goal-status${goal.reached ? ' reached' : ''}`}>{goal.reached && <span aria-hidden="true">✓ </span>}{status}{goal.unverified > 0 && <span className="muted">{` · ${goal.unverified} date${goal.unverified === 1 ? '' : 's'} to confirm`}</span>}</span>
               </li>
             )
           })}
         </ul>
       )}
-      <p className="dash-hint">Counts Posted ideas by the platforms they’re for, dated by their target post date. The shaded band is the goal range.</p>
+      <p className="dash-hint">Counts posts by the date each platform was published. The shaded band is the goal range.</p>
     </Panel>
   )
 }
@@ -208,14 +210,13 @@ function Balance({ balance }) {
   const [view, setView] = useState('recent')
   const [openPillar, setOpenPillar] = useState('')
   const data = balance[view]
-  const what = view === 'backlog' ? 'unpublished idea' : 'posted idea'
   return (
     <Panel id="dash-balance" title="Content balance">
       <div className="view-switch dash-switch" role="group" aria-label="Which ideas to count">
         {BALANCE_VIEWS.map((item) => <button key={item.id} type="button" aria-pressed={view === item.id} onClick={() => { setView(item.id); setOpenPillar('') }}>{item.label}</button>)}
       </div>
       <p className="dash-panel-note dash-balance-total">
-        {plural(data.total, what)}{view === 'recent' && data.undated > 0 && ` · ${plural(data.undated, 'posted idea')} without a date not counted`}
+        {view === 'backlog' ? `${plural(data.total, 'idea')} not published yet` : plural(data.total, 'published idea')}{view === 'recent' && data.undated > 0 && ` · ${plural(data.undated, 'published idea')} without a published date not counted`}
       </p>
       <ul className="dash-bars">
         {data.rows.map((row) => (

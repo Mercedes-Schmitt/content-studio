@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { PILLARS, writingLabel } from '../../shared/plannerFields.mjs'
 import { BLANK_FILTERS, NONE, QUICK_FILTERS, SORTS, activeFilterCount, bankView, nextAction, rankNumbers, seriesOf } from '../../shared/ideaBank.mjs'
-import { PHASES, PLATFORMS, PRIORITIES, PlatformIcon, PlatformIcons, TYPES, formatDate, labelOf } from './bits.jsx'
+import { PHASES, PLATFORMS, PRIORITIES, PlatformIcons, TYPES, formatDate, labelOf } from './bits.jsx'
 import { MoreMenu } from './controls.jsx'
 
 const PREFS_KEY = 'studio-idea-bank-v2' // v2: the backlog (rank) became the default order
@@ -234,8 +234,8 @@ function IdeaRow({ card, rank, canDrag, dragging, line, onHandleDown, onHandleKe
         </span>
         <span className="idea-meta">
           <span className={`next-step next-${next.id}`}>{next.label}</span>
-          {card.platforms.length === 1 && <span className="platform-label"><PlatformIcon id={card.platforms[0]} />{SHORT_PLATFORM[card.platforms[0]]}</span>}
-          {card.platforms.length > 1 && <PlatformIcons ids={card.platforms} />}
+          {card.platforms.length === 1 && <span className="platform-label"><PlatformIcons ids={card.platforms} card={card} />{SHORT_PLATFORM[card.platforms[0]]}</span>}
+          {card.platforms.length > 1 && <PlatformIcons ids={card.platforms} card={card} />}
           {types.slice(0, 2).map((type) => <span key={type} className={`type-tag type-${type}`}>{labelOf(TYPES, type)}</span>)}
           {types.length > 2 && <span className="type-more">+{types.length - 2}</span>}
           {card.destination && (

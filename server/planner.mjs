@@ -1,5 +1,6 @@
 // The Content Planner's cards. Every save is checked and cleaned here, so a bad request can never store a malformed
 // card. (Where cards are kept is in cardStore.mjs.)
+import { cleanPublications, syncPhase } from '../shared/publishing.mjs'
 import { CATEGORIES, EFFORTS, FOOTAGE, LIMITS, OLD_STAGE_TO_PHASE, PHASES, PILLARS, PRIORITIES as PRIORITY_LIST, TYPES, ids, platformsFrom } from '../shared/plannerFields.mjs'
 
 export const PHASE_IDS = ids(PHASES)
@@ -62,6 +63,10 @@ export function cleanCards(input) {
         // Position in the backlog (lower = higher up). Missing on ideas that haven't been ranked yet.
         ...(Number.isFinite(raw.rank) && { rank: raw.rank }),
       })
+      // Where it's been published, per platform (ideas from before get theirs from the phase; see publishing.mjs).
+      // The Posted phase always matches: Posted exactly when every platform is posted.
+      card.publications = cleanPublications({ ...raw, phase: card.phase }, card.platforms)
+      card.phase = syncPhase(card).phase
     }
     // SEO to-dos carry what the report said about them, and whether they're done.
     if (card.kind === 'series') card.title = title.slice(0, SERIES_NAME_MAX)

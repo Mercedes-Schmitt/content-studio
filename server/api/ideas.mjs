@@ -3,7 +3,8 @@
 import { cleanCards } from '../planner.mjs'
 import { IDEA_DEFAULTS, EXTRA_DEFAULTS, RANK_STEP, bottomRank, matchesSearch, rankNumbers, seriesNameProblem } from '../../shared/ideaBank.mjs'
 import { PRIORITIES, isDonePhase } from '../../shared/plannerFields.mjs'
-import { ApiError, FIELD, IDEA_FIELDS, PROTECTED_FIELDS, SUMMARY_FIELDS, checkValue, dedupe, dupKey, fieldError, norm } from './fields.mjs'
+import { IDEA_PUBLICATION_STATUSES, applyPhase, ideaPublicationStatus, setPublication, syncPhase } from '../../shared/publishing.mjs'
+import { ApiError, FIELD, IDEA_FIELDS, PROTECTED_FIELDS, SUMMARY_FIELDS, checkPublications, checkValue, dedupe, dupKey, fieldError, norm, publicationsOut } from './fields.mjs'
 
 export const MAX_BATCH = 20
 export const PAGE_SIZE = 20
@@ -35,7 +36,7 @@ export function findIdea(rows, idOrRef) {
 
 const ENUM_FILTERS = { platform: 'platforms', phase: 'phase', priority: 'priority', content_type: 'content_types', content_pillar: 'content_pillar', footage_status: 'footage_status', estimated_effort: 'estimated_effort' }
 const DATE_FILTERS = ['post_date_from', 'post_date_to', 'created_from', 'created_to', 'updated_from', 'updated_to']
-const OTHER_PARAMS = ['q', 'ref', 'destination', 'series_id', 'scheduled', 'sort', 'order', 'limit', 'cursor', 'include_total', 'fields', 'updated_since']
+const OTHER_PARAMS = ['q', 'ref', 'destination', 'series_id', 'publication_status', 'scheduled', 'sort', 'order', 'limit', 'cursor', 'include_total', 'fields', 'updated_since']
 export const LIST_PARAMS = [...Object.keys(ENUM_FILTERS), ...DATE_FILTERS, ...OTHER_PARAMS]
 export const SORTS = { rank: (row) => row.position ?? Infinity, created: (row) => row.createdAt, updated: (row) => row.updatedAt, post_date: (row) => row.card.postDate || '', priority: (row) => PRIORITIES.findIndex((p) => p.id === row.card.priority) }
 const DATEISH = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/
@@ -63,6 +64,9 @@ export function parseListQuery(params) {
     if (!DATEISH.test(get(param)) || Number.isNaN(Date.parse(get(param)))) errors.push(fieldError(param, 'invalid_date', 'Must be a date (2027-01-31) or a timestamp (2027-01-31T10:00:00Z).'))
     query.dates[param === 'updated_since' ? 'updated_from' : param] = get(param)
   }
+  query.publication = get('publication_status') ? get('publication_status').split(',').map((value) => value.trim()).filter(Boolean) : []
+  const pubIds = IDEA_PUBLICATION_STATUSES.map((status) => status.id)
+  if (query.publication.some((value) => !pubIds.includes(value))) errors.push(fieldError('publication_status', 'invalid_value', `Must be one or more (comma-separated) of: ${pubIds.join(', ')}.`))
   if (get('scheduled') && !['true', 'false'].includes(get('scheduled'))) errors.push(fieldError('scheduled', 'invalid_value', 'Must be true or false.'))
   query.scheduled = get('scheduled') ? get('scheduled') === 'true' : null
 
@@ -78,7 +82,7 @@ export function parseListQuery(params) {
   if (unknownFields.length) errors.push(fieldError('fields', 'invalid_value', `Unknown fields: ${unknownFields.join(', ')}. Supported: ${SUMMARY_FIELDS.join(', ')}.`))
 
   // The cursor remembers where the last page ended, and the filters and sort it was for.
-  query.signature = b64(JSON.stringify([query.q, query.ref, query.destination, query.seriesId, query.enums, query.dates, query.scheduled, query.sort, query.order]))
+  query.signature = b64(JSON.stringify([query.q, query.ref, query.destination, query.seriesId, query.enums, query.dates, query.scheduled, query.publication, query.sort, query.order]))
   if (get('cursor')) {
     try {
       const cursor = JSON.parse(unb64(get('cursor')))
@@ -111,6 +115,7 @@ export function matchesListQuery(row, query, seriesNames) {
   if (!inRange(row.updatedAt, dates.updated_from, dates.updated_to)) return false
   // scheduled=true: nothing left to do (Scheduled or Posted); false: still being worked on. phase= picks one exactly.
   if (query.scheduled !== null && isDonePhase(card.phase) !== query.scheduled) return false
+  if (query.publication.length && !query.publication.includes(ideaPublicationStatus(card))) return false
   return true
 }
 
@@ -196,14 +201,25 @@ export function planCreate(body, rows, { newId, today, now, exclude = [] }) {
     errors.push(...keyErrors)
     if (!('title' in input)) errors.push(fieldError(`${path}title`, 'required', 'title is required.'))
     if ('allow_duplicate' in input && typeof input.allow_duplicate !== 'boolean') errors.push(fieldError(`${path}allow_duplicate`, 'invalid_type', 'Must be true or false.'))
-    const card = { id: newId(), title: '', ...IDEA_DEFAULTS, ...EXTRA_DEFAULTS, shots: [], ideaDate: today, created: now, updated: now }
+    let card = { id: newId(), title: '', ...IDEA_DEFAULTS, ...EXTRA_DEFAULTS, shots: [], ideaDate: today, created: now, updated: now }
     for (const field of IDEA_FIELDS) {
-      if (!(field.name in input) || keyErrors.length) continue
+      if (field.custom || !(field.name in input) || keyErrors.length) continue
       const result = checkValue(field, input[field.name], `${path}${field.name}`, ctx)
       if (result.error) errors.push(result.error)
       else card[field.key] = result.value
     }
     if (card.preferredHook && !card.hooks.includes(card.preferredHook)) errors.push(fieldError(`${path}preferred_hook`, 'not_a_hook', 'preferred_hook must be one of the idea’s hooks.'))
+    // Publication details, then the phase: "posted" marks every platform posted (today unless dated); see publishing.mjs.
+    if (!keyErrors.length) {
+      const wantsPosted = card.phase === 'posted' && card.platforms.length > 0
+      if (wantsPosted) card.phase = 'scheduled'
+      if ('publications' in input) {
+        const result = checkPublications(input.publications, `${path}publications`, { platforms: card.platforms, today })
+        if (result.errors) errors.push(...result.errors)
+        else for (const { platform, changes } of result.value) card = setPublication(card, platform, changes, today)
+      }
+      card = syncPhase(wantsPosted ? applyPhase(card, 'posted', today) : card)
+    }
     proposals.push({ change_id: String(index), card, allowDuplicate: input.allow_duplicate === true })
   })
   if (errors.length) throw new ApiError(400, 'validation_failed', 'Some ideas aren’t valid, so none were created.', errors)
@@ -233,7 +249,7 @@ const APPENDABLE = IDEA_FIELDS.filter((field) => field.append).map((field) => fi
  * Fields not sent are untouched. Appending skips anything already there, so a retried append adds nothing twice.
  * Returns the new card and a list of changes, each with an id that can be left out with "exclude" when committing.
  */
-export function planUpdate(body, row, rows, { newId, now, exclude = [] }) {
+export function planUpdate(body, row, rows, { newId, now, today, exclude = [] }) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'invalid_request', 'Send the changes as a JSON object.')
   const aliasErrors = []
   body = withoutOldPlatform(body, '', aliasErrors, { update: true })
@@ -249,13 +265,13 @@ export function planUpdate(body, row, rows, { newId, now, exclude = [] }) {
 
   const ctx = context(rows, newId)
   const before = row.card
-  const card = { ...before }
+  let card = { ...before }
   const changes = []
   const skipped = []
   const isOff = (id) => exclude.includes(id)
 
   for (const field of IDEA_FIELDS) {
-    if (!(field.name in body) || isOff(field.name)) continue
+    if (field.custom || field.name === 'phase' || !(field.name in body) || isOff(field.name)) continue // publications and phase: below
     const result = checkValue(field, body[field.name], field.name, ctx)
     if (result.error) { errors.push(result.error); continue }
     const same = JSON.stringify(result.value) === JSON.stringify(before[field.key])
@@ -310,6 +326,35 @@ export function planUpdate(body, row, rows, { newId, now, exclude = [] }) {
         else if (added.length) { card.shots = [...card.shots, ...added]; changes.push({ change_id: 'append.shot_list', field: 'shot_list', action: 'append', added }) }
       }
     }
+  }
+
+  // Publication details per platform (only the platforms and fields sent change), then the phase. Picking Posted marks
+  // every platform posted; otherwise Posted follows the platforms (see shared/publishing.mjs). Each platform whose
+  // details end up different is one change, so it can be left out with "exclude": ["publications.tiktok"].
+  if ('publications' in body) {
+    const result = checkPublications(body.publications, 'publications', { platforms: card.platforms, today })
+    if (result.errors) errors.push(...result.errors)
+    else for (const { platform, changes: fields } of result.value) if (!isOff(`publications.${platform}`)) card = setPublication(card, platform, fields, today)
+  }
+  if ('phase' in body && !isOff('phase')) {
+    const result = checkValue(FIELD.phase, body.phase, 'phase', ctx)
+    if (result.error) errors.push(result.error)
+    else if (result.value === card.phase && result.value === before.phase) skipped.push({ field: 'phase', reason: 'unchanged' })
+    else card = applyPhase(card, result.value, today)
+  } else card = syncPhase(card)
+  // A platform with nothing recorded (not posted, no link) counts as no record, so adding a platform isn't a change.
+  const outOf = (item, platform) => {
+    const entry = publicationsOut(item).find((one) => one.platform === platform)
+    return entry && (entry.status !== 'not-posted' || entry.url) ? entry : null
+  }
+  for (const platform of card.platforms) {
+    const was = outOf(before, platform)
+    const after = outOf(card, platform)
+    if (JSON.stringify(was) === JSON.stringify(after)) continue
+    changes.push({ change_id: `publications.${platform}`, field: 'publications', platform, action: before.platforms.includes(platform) ? 'replace' : 'set', current: was, proposed: after })
+  }
+  if (card.phase !== before.phase) {
+    changes.push({ change_id: 'phase', field: 'phase', action: 'replace', current: before.phase, proposed: card.phase, ...(!('phase' in body) && { reason: 'follows the platforms: Posted only when every platform is posted' }) })
   }
 
   // The preferred hook must be one of the hooks the idea ends up with.

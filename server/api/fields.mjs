@@ -3,6 +3,7 @@
 // limit comes from shared/plannerFields.mjs, the same source the website and its save check use.
 import { EFFORTS, FOOTAGE, LIMITS, PHASES, PILLARS, PLATFORMS, PRIORITIES, TYPES, ids, writingLabels } from '../../shared/plannerFields.mjs'
 import { shotProgress } from '../../shared/ideaBank.mjs'
+import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, URL_MAX, ideaPublicationStatus, isUrl, publicationsOf } from '../../shared/publishing.mjs'
 
 // group: where the field sits in a full idea. creative: holds writing that a replace would lose. append: can be
 // added to with "append" instead of replaced. clearable: may be set to null to clear it.
@@ -23,6 +24,9 @@ export const IDEA_FIELDS = [
   { name: 'shot_list', key: 'shots', group: 'production', type: 'shots', max: LIMITS.shot, maxItems: LIMITS.shots, creative: true, append: true },
   { name: 'notes', key: 'notes', group: 'production', type: 'string', max: LIMITS.notes, creative: true, append: true },
   { name: 'platforms', key: 'platforms', group: 'publishing', type: 'enums', values: ids(PLATFORMS), append: true },
+  // Per-platform publication details (status, published date, link). Updated per platform, never replaced as a whole:
+  // see checkPublications and planUpdate. custom: not handled by the generic set/replace code.
+  { name: 'publications', key: 'publications', group: 'publishing', type: 'publications', custom: true, clearable: false },
   { name: 'phase', key: 'phase', group: 'publishing', type: 'enum', values: ids(PHASES), clearable: false },
   { name: 'priority', key: 'priority', group: 'publishing', type: 'enum', values: ids(PRIORITIES), clearable: false },
   { name: 'target_post_date', key: 'postDate', group: 'publishing', type: 'date' },
@@ -112,6 +116,58 @@ export function dedupe(list, key = (item) => norm(item)) {
 }
 
 /**
+ * Checks publication updates: [{ platform, status?, published_date?, url? }], each platform once. Fields left out stay
+ * as they are; published_date or url null clears it. Returns { value: [{ platform, changes }] } or { errors }.
+ * platforms: the idea's platforms after this request; today: no published date may be later than that.
+ */
+export function checkPublications(raw, path, { platforms, today }) {
+  const errors = []
+  const bad = (where, code, message) => errors.push(fieldError(where, code, message))
+  if (!Array.isArray(raw)) return { errors: [fieldError(path, 'invalid_type', 'publications must be a list of { "platform": "...", "status": "...", "published_date": "...", "url": "..." }.')] }
+  const value = []
+  const seen = new Set()
+  raw.forEach((item, index) => {
+    const at = `${path}[${index}]`
+    if (!item || typeof item !== 'object' || Array.isArray(item)) { bad(at, 'invalid_type', 'Each publication must be an object.'); return }
+    for (const key of Object.keys(item)) if (!['platform', 'status', 'published_date', 'url'].includes(key)) bad(`${at}.${key}`, 'unknown_field', 'Supported: platform, status, published_date, url.')
+    if (!ids(PLATFORMS).includes(item.platform)) { bad(`${at}.platform`, 'invalid_value', `platform must be one of: ${ids(PLATFORMS).join(', ')}.`); return }
+    if (!platforms.includes(item.platform)) { bad(`${at}.platform`, 'not_a_platform', `This idea isn't for ${item.platform}. Add it to platforms first (or in the same request).`); return }
+    if (seen.has(item.platform)) { bad(`${at}.platform`, 'duplicate', 'Each platform can only be listed once.'); return }
+    seen.add(item.platform)
+    const changes = {}
+    if ('status' in item) {
+      if (!ids(PUBLICATION_STATUSES).includes(item.status)) bad(`${at}.status`, 'invalid_value', `status must be one of: ${ids(PUBLICATION_STATUSES).join(', ')}.`)
+      else changes.status = item.status
+    }
+    if ('published_date' in item) {
+      if (item.published_date === null) changes.date = ''
+      else if (typeof item.published_date !== 'string' || !isDate(item.published_date)) bad(`${at}.published_date`, 'invalid_date', 'published_date must be a date like 2027-01-31, or null.')
+      else if (item.published_date > today) bad(`${at}.published_date`, 'future_date', `published_date can't be after today (${today}). Use status "scheduled" for a planned post.`)
+      else changes.date = item.published_date
+    }
+    if ('url' in item) {
+      const url = typeof item.url === 'string' ? item.url.trim() : item.url
+      if (url === null || url === '') changes.url = ''
+      else if (!isUrl(url)) bad(`${at}.url`, 'invalid_url', `url must be a web address starting with https:// (at most ${URL_MAX} characters), or null.`)
+      else changes.url = url
+    }
+    if (!Object.keys(changes).length && !errors.length) bad(at, 'nothing_to_change', 'Send status, published_date or url to change.')
+    value.push({ platform: item.platform, changes })
+  })
+  return errors.length ? { errors } : { value }
+}
+
+/** One idea's publications as the API returns them. */
+export const publicationsOut = (card) => publicationsOf(card).map((item) => ({
+  platform: item.platform,
+  status: item.status,
+  published_date: item.status === 'posted' ? item.date || null : null,
+  url: item.url || null,
+  // false: the date was carried over from the target post date and hasn't been confirmed.
+  date_verified: item.status === 'posted' && item.date ? item.verified : null,
+}))
+
+/**
  * The duplicate check: same title and destination once case and spacing are ignored. Platforms aren't part of it any
  * more: one idea covers every platform it's for. Matches studio_dup_key in the SQL.
  */
@@ -123,7 +179,7 @@ const emptyToNull = (value) => (isBlank(value) ? null : value)
 
 // The fields a list returns (and the ones `fields=` may choose from). id and ref always come back.
 export const SUMMARY_FIELDS = ['rank', 'title', 'destination', 'series_id', 'platforms', 'phase', 'priority', 'content_types', 'content_pillar', 'footage_status',
-  'estimated_effort', 'target_post_date', 'created_at', 'updated_at', 'version', 'has_hooks', 'has_caption', 'has_script', 'has_shot_list']
+  'estimated_effort', 'target_post_date', 'publication_status', 'created_at', 'updated_at', 'version', 'has_hooks', 'has_caption', 'has_script', 'has_shot_list']
 
 /** A short version of an idea for lists: empty fields are left out to keep responses small. */
 export function summary(row, fields = SUMMARY_FIELDS) {
@@ -141,6 +197,7 @@ export function summary(row, fields = SUMMARY_FIELDS) {
     footage_status: card.footage,
     estimated_effort: card.effort,
     target_post_date: card.postDate,
+    publication_status: card.kind === 'content' ? ideaPublicationStatus(card) : undefined,
     created_at: row.createdAt,
     updated_at: row.updatedAt,
     version: row.version,
@@ -164,7 +221,7 @@ export function detail(row, seriesNames, fields = null) {
       if (fields && !fields.includes(field.name)) continue
       const value = card[field.key]
       if (field.name === 'series_id') part.series = card.seriesId ? { id: card.seriesId, name: seriesNames[card.seriesId] || null } : null
-      else part[field.name] = Array.isArray(value) ? value : emptyToNull(value)
+      else if (field.name === 'publications') { part.publications = publicationsOut(card); part.publication_status = ideaPublicationStatus(card) } else part[field.name] = Array.isArray(value) ? value : emptyToNull(value)
       if (field.name === 'shot_list') part.shot_list_progress = shotProgress(card.shots)
     }
     if (Object.keys(part).length) out[group] = part
@@ -183,6 +240,8 @@ export function metadataValues() {
     content_pillars: list(PILLARS),
     footage_statuses: list(FOOTAGE),
     estimated_efforts: list(EFFORTS),
+    publication_statuses: list(PUBLICATION_STATUSES),
+    idea_publication_statuses: list(IDEA_PUBLICATION_STATUSES),
     // Platforms whose caption and script the website shows under other names (blog: article draft and outline).
     field_labels: writingLabels(),
     limits: Object.fromEntries(IDEA_FIELDS.filter((field) => field.max).map((field) => [field.name, field.maxItems ? { max_items: field.maxItems, max_length: field.max } : { max_length: field.max }])),
