@@ -14,13 +14,14 @@ const SHORT_PLATFORM = { tiktok: 'TikTok', 'ig-reel': 'IG Reel', 'ig-post': 'IG 
  * row opens the idea. priority/setPriority are shared with the planner's other views, so a priority filter follows.
  * onMove(visibleIds, id, toIndex) and onMoveEdge(id, 'top' | 'bottom') re-rank an idea.
  */
-export function IdeaBank({ cards, ideas, priority, setPriority, onOpen, onDuplicate, onMove, onMoveEdge }) {
+export function IdeaBank({ cards, ideas, priority, setPriority, onOpen, onDuplicate, onMove, onMoveEdge, initialFilters = null }) {
   const prefs = useRef(savedPrefs()).current
   const [query, setQuery] = useState('')
   const [quick, setQuick] = useState('all')
   const [sort, setSortState] = useState(SORTS[prefs.sort] ? prefs.sort : 'rank')
-  const [menuFilters, setMenuFilters] = useState({ phase: '', platform: '', series: '', pillar: '' })
-  const [filtersOpen, setFiltersOpen] = useState(false)
+  // initialFilters: set by a link from the dashboard (#planner/ideas?phase=concept), shown open so you can see them.
+  const [menuFilters, setMenuFilters] = useState({ phase: '', platform: '', series: '', pillar: '', ...initialFilters })
+  const [filtersOpen, setFiltersOpen] = useState(Boolean(initialFilters))
 
   const setSort = (value) => { setSortState(value); try { localStorage.setItem(PREFS_KEY, JSON.stringify({ sort: value })) } catch { /* fine without */ } }
   const filters = { ...BLANK_FILTERS, ...menuFilters, priority: priority === 'all' ? '' : priority }
@@ -55,7 +56,7 @@ export function IdeaBank({ cards, ideas, priority, setPriority, onOpen, onDuplic
           <label>Phase<select value={filters.phase} onChange={setFilter('phase')}><option value="">Any</option>{PHASES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
           <label>Platform<select value={filters.platform} onChange={setFilter('platform')}><option value="">Any</option>{PLATFORMS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}<option value={NONE}>No platform yet</option></select></label>
           <label>Series<select value={filters.series} onChange={setFilter('series')}><option value="">Any</option>{allSeries.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}<option value={NONE}>No series</option></select></label>
-          <label>Content pillar<select value={filters.pillar} onChange={setFilter('pillar')}><option value="">Any</option>{PILLARS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
+          <label>Content pillar<select value={filters.pillar} onChange={setFilter('pillar')}><option value="">Any</option>{PILLARS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}<option value={NONE}>Unclassified</option></select></label>
           <div className="filter-panel-actions">
             {activeCount > 0 && <button type="button" className="link-button strong" onClick={clearFilters}>Clear filters</button>}
             <button type="button" className="button small" onClick={() => setFiltersOpen(false)}>Done</button>

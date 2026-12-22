@@ -72,7 +72,7 @@ export async function handle(request, env = {}, deps = {}) {
   if (writing && !sameOrigin(request, url)) return json(403, { error: 'Not allowed.' })
 
   try {
-    if (request.method === 'GET' && url.pathname === '/api/me') return json(200, { name: env.STUDIO_NAME || 'there', email: who.email || null })
+    if (request.method === 'GET' && url.pathname === '/api/me') return json(200, { name: env.STUDIO_NAME || 'there', email: who.email || null, timezone: env.STUDIO_TIMEZONE || 'Asia/Singapore' })
 
     if (url.pathname === '/api/planner' && request.method === 'GET') return json(200, await loadPlanner({ store, kv, env, fetchImpl }))
     if (url.pathname === '/api/planner' && request.method === 'PUT') {

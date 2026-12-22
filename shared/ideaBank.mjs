@@ -44,7 +44,7 @@ export function matchesFilters(card, filters) {
   // An idea is for any number of platforms: it matches if it's for the one chosen ("none": no platform yet).
   if (filters.platform && !(filters.platform === NONE ? !card.platforms?.length : card.platforms?.includes(filters.platform))) return false
   if (filters.series && (card.seriesId || NONE) !== filters.series) return false
-  if (filters.pillar && card.pillar !== filters.pillar) return false
+  if (filters.pillar && (card.pillar || NONE) !== filters.pillar) return false
   return true
 }
 

@@ -20,7 +20,18 @@ const savedView = () => { try { const v = localStorage.getItem(VIEW_KEY); return
 // Where the list was scrolled to when an idea was opened, so Back lands in the same place.
 let listScroll = null
 const openIdea = (id) => { listScroll = window.scrollY; window.location.hash = `#planner/idea/${id}` }
-const backToList = () => { if (listScroll !== null) window.history.back(); else window.location.hash = '#planner' }
+// Back returns to wherever the idea was opened from (the list, or the dashboard); opened straight from a link, it
+// goes to the planner.
+const backToList = () => { if (listScroll !== null || (window.history.state?.studioIdx ?? 0) > 0) window.history.back(); else window.location.hash = '#planner' }
+
+// "#planner/ideas?phase=concept&series=abc": the Idea Bank with those filters on (the dashboard links here).
+const FILTER_KEYS = ['phase', 'series', 'pillar', 'platform']
+function filtersFromRoute(route) {
+  if (!route.startsWith('ideas')) return null
+  const params = new URLSearchParams(route.split('?')[1] || '')
+  const filters = Object.fromEntries(FILTER_KEYS.filter((key) => params.get(key)).map((key) => [key, params.get(key)]))
+  return Object.keys(filters).length ? filters : null
+}
 
 // route: '' for the planner, 'new' for a new idea, 'idea/<id>' for one idea's page.
 export function PlannerPage({ route = '' }) {
@@ -31,11 +42,13 @@ export function PlannerPage({ route = '' }) {
   const [fresh, setFresh] = useState(null) // the blank idea behind #planner/new
   const setView = (id) => { setViewState(id); try { localStorage.setItem(VIEW_KEY, id) } catch { /* fine without */ } }
   const ideaId = route.startsWith('idea/') ? route.slice(5) : ''
+  const routeFilters = filtersFromRoute(route)
+  const shownView = route.startsWith('ideas') ? 'table' : route === 'calendar' ? 'calendar' : view // #planner/calendar opens the Calendar
 
   useLayoutEffect(() => { if (route === 'new') setFresh(blankIdea()) }, [route])
   // Back on the list: return to where it was scrolled.
   useLayoutEffect(() => {
-    if (route || cards === null || listScroll === null) return
+    if ((route && !route.startsWith('ideas') && route !== 'calendar') || cards === null || listScroll === null) return
     window.scrollTo(0, listScroll)
     listScroll = null
   }, [route, cards])
@@ -119,9 +132,9 @@ export function PlannerPage({ route = '' }) {
 
       <div className="planner-bar">
         <div className="view-switch" role="group" aria-label="Planner view">
-          {VIEWS.map((item) => <button key={item.id} type="button" aria-pressed={view === item.id} onClick={() => setView(item.id)}>{item.label}</button>)}
+          {VIEWS.map((item) => <button key={item.id} type="button" aria-pressed={shownView === item.id} onClick={() => { setView(item.id); if (route) window.location.hash = '#planner' }}>{item.label}</button>)}
         </div>
-        {view !== 'table' && (
+        {shownView !== 'table' && (
           <label className="filter">Priority
             <select value={priorityFilter} onChange={(event) => setPriorityFilter(event.target.value)}>
               <option value="all">All</option>
@@ -133,9 +146,9 @@ export function PlannerPage({ route = '' }) {
 
       {cards === null ? <p className="muted">Loading…</p> : (
         <div className="planner-view">
-          {view === 'table' && <IdeaBank cards={cards} ideas={allContent} priority={priorityFilter} setPriority={setPriorityFilter} onOpen={(card) => openIdea(card.id)} onDuplicate={duplicate} onMove={moveTo} onMoveEdge={moveEdge} />}
-          {view === 'calendar' && <CalendarView ideas={content} onChange={upsert} onOpen={(card) => openIdea(card.id)} />}
-          {view === 'board' && <BoardView ideas={content} onChange={upsert} onOpen={(card) => openIdea(card.id)} />}
+          {shownView === 'table' && <IdeaBank key={route} initialFilters={routeFilters} cards={cards} ideas={allContent} priority={priorityFilter} setPriority={setPriorityFilter} onOpen={(card) => openIdea(card.id)} onDuplicate={duplicate} onMove={moveTo} onMoveEdge={moveEdge} />}
+          {shownView === 'calendar' && <CalendarView ideas={content} onChange={upsert} onOpen={(card) => openIdea(card.id)} />}
+          {shownView === 'board' && <BoardView ideas={content} onChange={upsert} onOpen={(card) => openIdea(card.id)} />}
         </div>
       )}
 

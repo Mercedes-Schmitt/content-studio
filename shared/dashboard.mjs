@@ -1,61 +1,160 @@
-// The numbers on the home dashboard, worked out from the planner's cards. Plain functions so they can be tested.
-import { isDonePhase } from './plannerFields.mjs'
+// Everything the dashboard shows, worked out from the planner's cards. Plain functions with no page code, so every
+// number can be tested. Nothing here changes a card: recommendations are only shown.
+//
+// Words used below:
+// - posted: an idea in the Posted phase. unpublished: every other content idea (Scheduled included).
+// - published date: when a posted idea went out. Ideas don't record that yet, so its target post date stands in for
+//   it. A posted idea with no date at all is left out of anything that looks at dates (and counted as "undated").
+//   Temporary: Analytics V1 will record real, platform-specific publication dates (see docs/BACKLOG.md).
+import { PHASES, PILLARS, PLATFORMS, labelOf, writingLabel } from './plannerFields.mjs'
+import { rankNumbers, rankOrder, seriesOf } from './ideaBank.mjs'
+import { LIST_LENGTHS, PERIODS, POSTING_GOALS } from './dashboardSettings.mjs'
+import { addDays, inDays } from './dates.mjs'
 
-const blankCounts = () => ({ high: 0, medium: 0, low: 0, total: 0 })
+const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 }
+export const isPosted = (card) => card.phase === 'posted'
+export const publishedDate = (card) => card.postDate || ''
+const platformsOf = (card) => card.platforms || []
 
-const count = (cards) => {
-  const counts = blankCounts()
-  for (const card of cards) {
-    counts[['high', 'medium', 'low'].includes(card.priority) ? card.priority : 'medium'] += 1
-    counts.total += 1
-  }
-  return counts
+// ---- What to do next -----------------------------------------------------------------------------------------
+
+// A blog post is written, so it has no footage to film.
+const isBlogOnly = (card) => platformsOf(card).length === 1 && platformsOf(card)[0] === 'blog'
+const blank = (text) => !String(text || '').trim()
+
+// Content types that need no script: a photo carousel, a music-only edit, an effortless edit. Any other type (voice
+// over, UGC, sponsored...) needs one, and so does an idea with no type yet: without knowing, it isn't called ready.
+const NO_SCRIPT_TYPES = ['photo', 'music-edit', 'effortless']
+export function needsScript(card) {
+  if (isBlogOnly(card)) return true // the article outline
+  const types = card.types || []
+  return !(types.length && types.every((type) => NO_SCRIPT_TYPES.includes(type)))
 }
-
-// A content idea is open until it's Scheduled or Posted; an SEO to-do is open until it's ticked off (the same rule as
-// the SEO page).
-export const isOpenContent = (card) => card.kind === 'content' && !isDonePhase(card.phase)
-export const isOpenSeo = (card) => card.kind === 'seo' && !card.done
-
-// When a to-do was finished: the moment it was ticked, or (for older ones) when it was last changed.
-export const completedAt = (card) => card.doneAt || card.updated || ''
 
 /**
- * today: "YYYY-MM-DD" where you are. now: a Date (used for "in the last 7 days").
- * Returns open counts by priority, what's closest to done, the next posts, and recent progress.
+ * The suggested next step for an unpublished idea: { id, label, why }. Checked in this order, first match wins:
+ * Scheduled → Develop (script or prep missing) → Film / Complete filming / Check footage (by footage status) →
+ * Edit (footage ready, production not started) → Complete caption → Finalize. Where a field isn't filled in, the
+ * step asks for it rather than calling the idea ready.
  */
-export function summarize(cards, { today, now = new Date() }) {
-  const content = cards.filter(isOpenContent)
-  const seo = cards.filter(isOpenSeo)
-  const weekAgo = new Date(now.getTime() - 7 * 86400000).toISOString()
+export function nextStep(card) {
+  if (card.phase === 'scheduled') return { id: 'scheduled', label: 'Scheduled', why: 'Booked to post.' }
+  if (card.phase === 'posted') return { id: 'posted', label: 'Posted', why: 'Already out.' }
+  const scriptName = writingLabel(platformsOf(card), 'script').toLowerCase()
+  if (needsScript(card) && blank(card.script)) return { id: 'develop', label: 'Develop', why: `No ${scriptName} yet.` }
+  if ((card.types || []).includes('music-edit') && blank(card.music)) return { id: 'develop', label: 'Develop', why: 'No music picked yet.' }
+  if (!isBlogOnly(card)) {
+    if (card.footage === 'not-filmed') return { id: 'film', label: 'Film', why: 'Footage not filmed.' }
+    if (card.footage === 'partial') return { id: 'complete-filming', label: 'Complete filming', why: 'Partly filmed.' }
+    if (!card.footage) return { id: 'check-footage', label: 'Check footage', why: 'Footage status not set.' }
+    if (card.phase !== 'production') return { id: 'edit', label: 'Edit', why: 'Footage ready; editing not started.' }
+  } else if (card.phase !== 'production' && !blank(card.caption)) {
+    return { id: 'edit', label: 'Edit', why: 'Draft written; editing not started.' }
+  }
+  const captionName = writingLabel(platformsOf(card), 'caption').toLowerCase()
+  if (blank(card.caption)) return { id: 'caption', label: `Complete ${captionName}`, why: `No ${captionName} yet.` }
+  return { id: 'finalize', label: 'Finalize', why: 'Everything needed is there.' }
+}
 
-  const phase = (id) => content.filter((card) => card.phase === id).length
-  const upcoming = cards
-    .filter((card) => card.kind === 'content' && card.postDate && card.postDate >= today)
-    .sort((a, b) => a.postDate.localeCompare(b.postDate) || a.title.localeCompare(b.title))
-  const pastDate = content.filter((card) => card.postDate && card.postDate < today)
+// ---- The parts of the dashboard ----------------------------------------------------------------------------
 
+function summaryCards(ideas, { today }) {
+  const posted = ideas.filter(isPosted)
+  const open = ideas.filter((card) => !isPosted(card))
+  const dueTo = addDays(today, PERIODS.due - 1)
+  const due = open.filter((card) => inDays(card.postDate, today, dueTo))
   return {
-    content: {
-      open: count(content),
-      pipeline: { concept: phase('concept'), script: phase('script'), production: phase('production') },
-      upcoming: upcoming.slice(0, 3),
-      pastDate: pastDate.length,
-      noDate: content.filter((card) => !card.postDate).length,
+    published: {
+      total: posted.length, // each idea once, however many platforms it's for
+      byPlatform: PLATFORMS.map((p) => ({ id: p.id, label: p.label, count: posted.filter((card) => platformsOf(card).includes(p.id)).length })).filter((row) => row.count),
+      noPlatform: posted.filter((card) => !platformsOf(card).length).length,
     },
-    seo: {
-      open: count(seo),
-      easy: seo.filter((card) => card.effort === 'Easy').length,
-      doneThisWeek: cards.filter((card) => card.kind === 'seo' && card.done && completedAt(card) >= weekAgo).length,
-    },
+    open: { total: open.length, high: open.filter((card) => card.priority === 'high').length },
+    due: { total: due.length, scheduled: due.filter((card) => card.phase === 'scheduled').length, days: PERIODS.due },
+    footage: { filmed: open.filter((card) => card.footage === 'filmed').length },
   }
 }
 
-/** "today", "yesterday" or "N days ago" for the date part of an ISO timestamp, in local time. */
-export function daysAgo(iso, now = new Date()) {
-  const then = new Date(iso)
-  if (Number.isNaN(then.getTime())) return ''
-  const midnight = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
-  const days = Math.round((midnight(now) - midnight(then)) / 86400000)
-  return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`
+/** Unpublished ideas that are overdue or due within the next days, soonest first, then priority, then backlog rank. */
+function upNext(ideas, { today, ranks }) {
+  const to = addDays(today, PERIODS.due - 1)
+  const list = ideas
+    .filter((card) => !isPosted(card) && card.postDate && card.postDate <= to)
+    .sort((a, b) => a.postDate.localeCompare(b.postDate)
+      || (PRIORITY_ORDER[a.priority] ?? 1) - (PRIORITY_ORDER[b.priority] ?? 1)
+      || (ranks.get(a.id) ?? Infinity) - (ranks.get(b.id) ?? Infinity)
+      || a.id.localeCompare(b.id))
+    .map((card) => ({ card, rank: ranks.get(card.id), overdue: card.postDate < today, step: nextStep(card) }))
+  return { items: list.slice(0, LIST_LENGTHS.next), more: Math.max(0, list.length - LIST_LENGTHS.next), overdue: list.filter((item) => item.overdue).length, days: PERIODS.due }
+}
+
+export const UNCLASSIFIED = 'none'
+const PILLAR_ROWS = [...PILLARS, { id: UNCLASSIFIED, label: 'Unclassified' }]
+
+/** Ideas by content pillar: every pillar (zeros too) and Unclassified, each with its count, share and ideas. */
+export function pillarSpread(cards) {
+  const total = cards.length
+  return {
+    total,
+    rows: PILLAR_ROWS.map((pillar) => {
+      const matching = cards.filter((card) => (card.pillar || UNCLASSIFIED) === pillar.id)
+      return { id: pillar.id, label: pillar.label, count: matching.length, percent: total ? Math.round((matching.length / total) * 100) : 0, ideas: matching }
+    }),
+  }
+}
+
+function balance(ideas, { today }) {
+  const posted = ideas.filter(isPosted)
+  const from = addDays(today, -(PERIODS.balance - 1))
+  return {
+    recent: { ...pillarSpread(posted.filter((card) => inDays(publishedDate(card), from, today))), undated: posted.filter((card) => !publishedDate(card)).length, days: PERIODS.balance },
+    all: pillarSpread(posted),
+    backlog: pillarSpread(ideas.filter((card) => !isPosted(card))),
+  }
+}
+
+/** Progress toward each weekly posting goal: Posted ideas for that platform with a published date in the period. */
+function rhythm(ideas, { today, goals }) {
+  const from = addDays(today, -(PERIODS.rhythm - 1))
+  const posted = ideas.filter((card) => isPosted(card) && inDays(publishedDate(card), from, today))
+  return goals.map((goal) => {
+    const count = posted.filter((card) => platformsOf(card).includes(goal.platform)).length
+    return { ...goal, count, reached: count >= goal.min, over: count > goal.max, days: PERIODS.rhythm }
+  })
+}
+
+function backlogTop(ideas, { ranks }) {
+  return rankOrder(ideas.filter((card) => !isPosted(card))).slice(0, LIST_LENGTHS.backlog).map((card) => ({ card, rank: ranks.get(card.id) }))
+}
+
+function seriesHealth(cards, ideas) {
+  return seriesOf(cards).map((series) => {
+    const inSeries = ideas.filter((card) => card.seriesId === series.id)
+    return { id: series.id, name: series.title, posted: inSeries.filter(isPosted).length, open: inSeries.filter((card) => !isPosted(card)).length }
+  })
+}
+
+const PIPELINE_PHASES = ['concept', 'script', 'production', 'scheduled']
+function pipeline(ideas) {
+  const open = ideas.filter((card) => !isPosted(card))
+  return PIPELINE_PHASES.map((id) => ({ id, label: labelOf(PHASES, id), count: open.filter((card) => card.phase === id).length }))
+}
+
+/**
+ * The whole dashboard from every planner card. today: "YYYY-MM-DD" in the studio's timezone (see shared/dates.mjs).
+ * goals: the weekly posting goals (from dashboardSettings.mjs unless a test passes others).
+ */
+export function dashboard(cards, { today, goals = POSTING_GOALS }) {
+  const ideas = cards.filter((card) => card.kind === 'content')
+  const ranks = rankNumbers(ideas) // the same rank # the Idea Bank shows
+  return {
+    today,
+    summary: summaryCards(ideas, { today }),
+    next: upNext(ideas, { today, ranks }),
+    balance: balance(ideas, { today }),
+    rhythm: rhythm(ideas, { today, goals }),
+    backlog: backlogTop(ideas, { ranks }),
+    series: seriesHealth(cards, ideas),
+    pipeline: pipeline(ideas),
+  }
 }

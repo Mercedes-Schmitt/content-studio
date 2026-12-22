@@ -664,3 +664,41 @@ test('posted: an idea moves from scheduled to posted with preview and approval, 
   assert.ok(meta.body.phases.some((phase) => phase.id === 'posted'))
   assert.equal((await site('/api/planner')).body.cards.find((card) => card.ref === ref).phase, 'posted')
 })
+
+test('dashboard: built from the website’s one planner load, it matches records made through the API and follows changes', async () => {
+  const { dashboard } = await import('../../shared/dashboard.mjs')
+  const { approve, call, site, fake } = await setup()
+  const train = await approve('/api/v1/series', 'POST', { name: 'Japan by train' })
+  await approve('/api/v1/series', 'POST', { name: 'Nothing here yet' })
+  const seriesId = train.commit.body.series.id
+  const today = '2026-12-22'
+  const created = await approve('/api/v1/content-ideas', 'POST', { ideas: [
+    { title: 'Kyoto reel', platforms: ['ig-reel', 'tiktok'], phase: 'posted', target_post_date: '2026-12-20', content_pillar: 'storytelling', series_id: seriesId },
+    { title: 'Osaka carousel', platforms: ['ig-post'], phase: 'scheduled', target_post_date: '2026-12-24', content_types: ['photo'], footage_status: 'not-required' },
+    { title: 'Nara walk', platforms: ['tiktok'], priority: 'high', target_post_date: '2026-12-19', footage_status: 'filmed', content_types: ['voiceover'], script: 'Script', series_id: seriesId },
+    { title: 'Undated idea' },
+  ] })
+  assert.equal(created.commit.status, 201)
+  const load = async () => (await site('/api/planner')).body.cards
+  let data = dashboard(await load(), { today })
+  assert.deepEqual([data.summary.published.total, data.summary.open.total, data.summary.open.high, data.summary.due.total, data.summary.due.scheduled, data.summary.footage.filmed], [1, 3, 1, 1, 1, 1])
+  assert.deepEqual(data.next.items.map((item) => [item.card.title, item.overdue, item.step.label]), [['Nara walk', true, 'Edit'], ['Osaka carousel', false, 'Scheduled']])
+  assert.ok(data.next.items.every((item) => /^IDEA-\d{3}$/.test(item.card.ref)))
+  assert.deepEqual(data.rhythm.map((goal) => goal.count), [1, 0])
+  assert.deepEqual(data.series.map((row) => [row.name, row.posted, row.open]), [['Japan by train', 1, 1], ['Nothing here yet', 0, 0]])
+  assert.equal(data.pipeline.reduce((sum, phase) => sum + phase.count, 0), data.summary.open.total)
+
+  // A change made elsewhere (ChatGPT) shows on the next load: Nara walk is posted today.
+  const nara = data.next.items[0].card
+  const posted = await approve(`/api/v1/content-ideas/${nara.ref}`, 'PATCH', { expected_version: nara.version, phase: 'posted', target_post_date: today })
+  assert.equal(posted.commit.status, 200)
+  data = dashboard(await load(), { today })
+  assert.deepEqual([data.summary.published.total, data.summary.open.total, data.next.items.length], [2, 2, 1])
+  assert.equal(data.series[0].posted, 2)
+
+  // The dashboard reads nothing the website's sign-in doesn't allow: another account gets no cards at all.
+  const stranger = await fake.addUser('stranger@example.com')
+  const cards = await (await fake.fetchImpl(`${fake.env.SUPABASE_URL}/rest/v1/rpc/studio_read_cards`, { method: 'POST', headers: { apikey: fake.env.SUPABASE_ANON_KEY, Authorization: `Bearer user:${stranger}` }, body: '{}' })).json()
+  assert.deepEqual(dashboard(cards.map((row) => row.data || row), { today }).summary.open.total, 0)
+  assert.equal((await call('/api/v1/content-ideas')).status, 200) // the API is unchanged
+})

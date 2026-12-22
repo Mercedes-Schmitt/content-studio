@@ -51,7 +51,9 @@ test('a signed-in account that is not an admin is turned away (403)', async () =
 test('greets by the studio name and shows the admin’s email', async () => {
   const { status, body } = await json(call('/api/me'))
   assert.equal(status, 200)
-  assert.deepEqual(body, { name: 'Mercedes', email: 'me@example.com' })
+  assert.deepEqual(body, { name: 'Mercedes', email: 'me@example.com', timezone: 'Asia/Singapore' })
+  // The dashboard works out "today" in the studio's timezone, which comes from here.
+  assert.equal((await json(call('/api/me', { env: { ...ENV, STUDIO_TIMEZONE: 'America/New_York' } }))).body.timezone, 'America/New_York')
 })
 
 test('leaves non-API paths alone and 404s unknown API paths', async () => {
