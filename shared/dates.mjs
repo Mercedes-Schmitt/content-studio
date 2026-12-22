@@ -14,3 +14,21 @@ export function addDays(date, n) {
 
 /** Whether a "YYYY-MM-DD" date is between from and to, both included. A missing date is never in range. */
 export const inDays = (date, from, to) => Boolean(date) && date >= from && date <= to
+
+/**
+ * The date and time now in a timezone, to the minute: "2026-12-22T14:05". Analytics capture times are kept like this
+ * (studio time, no offset), so they compare directly with published dates.
+ */
+export function localNow(timeZone = 'Asia/Singapore', at = new Date()) {
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(at).map((part) => [part.type, part.value]))
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`
+  } catch { return at.toISOString().slice(0, 16) }
+}
+
+/** Whole days from one "YYYY-MM-DD" date to another (negative if the second is earlier). */
+export function daysBetween(from, to) {
+  const ms = (date) => { const [y, m, d] = date.split('-').map(Number); return Date.UTC(y, m - 1, d) }
+  return Math.round((ms(to) - ms(from)) / 86_400_000)
+}

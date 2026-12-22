@@ -3,7 +3,8 @@
 // admin (auth.mjs); the admin's own token is then used for every database call, so Supabase's rules apply too.
 import { checkAdmin, supabaseConfig } from './auth.mjs'
 import { handleApi } from './api/handler.mjs'
-import { CardConflict, TooManyDeletes, supabaseStore } from './cardStore.mjs'
+import { AnalyticsConflict, CardConflict, TooManyDeletes, supabaseStore } from './cardStore.mjs'
+import { localNow } from '../shared/dates.mjs'
 import { supabaseKv } from './kv.mjs'
 import { readPublishLog } from './publishLog.mjs'
 import { fetchSeoFiles, mergeSeoReport } from './seo.mjs'
@@ -81,8 +82,11 @@ export async function handle(request, env = {}, deps = {}) {
       // The page sends only what changed: { save: [cards], remove: [{ id, version }] }. A page from before this
       // change (still open in a tab) would send the whole list and could undo newer changes, so it's asked to reload.
       if (!Array.isArray(body?.save) && !Array.isArray(body?.remove)) return json(409, { error: 'The studio was updated. Reload the page, then make your change again.', reload: true })
-      try { return json(200, { cards: await store.apply({ save: body.save || [], remove: body.remove || [] }) }) } catch (error) {
+      // A snapshot captured "now" in the browser can be a few minutes ahead of the server's clock.
+      const latest = localNow(env.STUDIO_TIMEZONE || 'Asia/Singapore', new Date((deps.now ? deps.now() : Date.now()) + 10 * 60_000))
+      try { return json(200, { cards: await store.apply({ save: body.save || [], remove: body.remove || [], now: latest }) }) } catch (error) {
         if (error instanceof TooManyDeletes) return json(409, { error: error.message })
+        if (error instanceof AnalyticsConflict) return json(409, { error: error.message, analytics: true })
         if (error instanceof CardConflict) return json(409, { error: error.message, conflict: true, ids: error.ids })
         throw error
       }

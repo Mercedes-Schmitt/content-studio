@@ -1,5 +1,6 @@
 // The Content Planner's cards. Every save is checked and cleaned here, so a bad request can never store a malformed
 // card. (Where cards are kept is in cardStore.mjs.)
+import { cleanAnalytics } from '../shared/analytics.mjs'
 import { cleanPublications, syncPhase } from '../shared/publishing.mjs'
 import { CATEGORIES, EFFORTS, FOOTAGE, LIMITS, OLD_STAGE_TO_PHASE, PHASES, PILLARS, PRIORITIES as PRIORITY_LIST, TYPES, ids, platformsFrom } from '../shared/plannerFields.mjs'
 
@@ -67,6 +68,8 @@ export function cleanCards(input) {
       // The Posted phase always matches: Posted exactly when every platform is posted.
       card.publications = cleanPublications({ ...raw, phase: card.phase }, card.platforms)
       card.phase = syncPhase(card).phase
+      // Performance snapshots per platform (shared/analytics.mjs). Notes typed before this existed stay as they are.
+      card.analytics = cleanAnalytics(raw.analytics)
     }
     // SEO to-dos carry what the report said about them, and whether they're done.
     if (card.kind === 'series') card.title = title.slice(0, SERIES_NAME_MAX)

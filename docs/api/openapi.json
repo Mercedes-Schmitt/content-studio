@@ -3,7 +3,7 @@
   "info": {
     "title": "Content Studio API",
     "version": "1.0.0",
-    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas.\n\nAn idea can be for any number of platforms (platforms: a list of ids, e.g. [\"tiktok\", \"blog\"]); it is still one idea with one phase, post date, caption, script and shot list. The older single \"platform\" field is still accepted on writes (deprecated) and never removes a platform.\n\nEach platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.\n\nBlog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata)."
+    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas.\n\nAn idea can be for any number of platforms (platforms: a list of ids, e.g. [\"tiktok\", \"blog\"]); it is still one idea with one phase, post date, caption, script and shot list. The older single \"platform\" field is still accepted on writes (deprecated) and never removes a platform.\n\nEach platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.\n\nPerformance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea's other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Deleting a snapshot is done on the website.\n\nBlog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata)."
   },
   "servers": [
     {
@@ -1529,6 +1529,603 @@
         }
       }
     },
+    "/api/v1/content-ideas/{id}/analytics": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The internal id or the reference (IDEA-012).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getIdeaAnalytics",
+        "summary": "Performance snapshots for each of an idea’s platforms, latest capture first, with whether more can be added.",
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "description": "Only this platform.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tiktok",
+                "ig-reel",
+                "ig-post",
+                "yt-short",
+                "yt-long",
+                "blog"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdeaAnalytics"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "recordAnalyticsSnapshot",
+        "summary": "Record a new analytics snapshot for one platform. Preview first, then commit.",
+        "description": "Adds a snapshot; earlier snapshots are never changed, and nothing else about the idea is touched (no expected_version needed). Only for a platform marked posted with a published date that is not in the future (409 analytics_not_allowed otherwise). A snapshot at the same capture time, or with the same numbers on the same day, is refused (409 duplicate_snapshot). Snapshots are cumulative readings of one post: compare them over time, never add them up.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Required when committing. Retrying with the same key and body returns the first result instead of creating again; the same key with a different body is a 409.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "platform",
+                  "captured_at"
+                ],
+                "properties": {
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "tiktok",
+                      "ig-reel",
+                      "ig-post",
+                      "yt-short",
+                      "yt-long",
+                      "blog"
+                    ]
+                  },
+                  "captured_at": {
+                    "type": "string",
+                    "description": "When the numbers were read (for a screenshot, when it was taken). Studio time as YYYY-MM-DDTHH:MM (see timezone), or a timestamp with Z or an offset (converted to studio time). Not before the published date, not in the future.",
+                    "examples": [
+                      "2026-12-20T14:30",
+                      "2026-12-20T06:30:00Z"
+                    ]
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "manual",
+                      "screenshot"
+                    ],
+                    "description": "Where the numbers came from: manual (typed in) or screenshot.",
+                    "default": "manual"
+                  },
+                  "metrics": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Only the metrics you have. Leave a metric out (or null) when it is unknown: it is never treated as zero.",
+                    "properties": {
+                      "views": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Views (whole number)."
+                      },
+                      "accounts_reached": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Unique viewers / accounts reached (whole number)."
+                      },
+                      "profile_visits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Profile visits (whole number)."
+                      },
+                      "non_follower_percent": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "Non-followers (percent, 0-100)."
+                      },
+                      "likes": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Likes (whole number)."
+                      },
+                      "comments": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Comments (whole number)."
+                      },
+                      "shares": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Shares (whole number)."
+                      },
+                      "saves": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Saves (whole number)."
+                      },
+                      "reposts": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Reposts (whole number)."
+                      },
+                      "average_watch_time_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 86400,
+                        "description": "Average watch time (seconds)."
+                      },
+                      "total_watch_time_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 100000000000,
+                        "description": "Total watch time (seconds)."
+                      },
+                      "video_duration_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 86400,
+                        "description": "Video duration (seconds)."
+                      },
+                      "skip_rate_percent": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "Skip rate (percent, 0-100)."
+                      },
+                      "followers_gained": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Followers gained (whole number)."
+                      }
+                    }
+                  },
+                  "notes": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 2000,
+                    "description": "Qualitative notes about how it performed."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "commit"
+                    ],
+                    "default": "preview",
+                    "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                  },
+                  "preview_token": {
+                    "type": "string",
+                    "description": "From the preview. Required to commit."
+                  },
+                  "user_approved": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "Required to commit. Send it only after the person approved the preview."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A preview, or a replayed commit (same Idempotency-Key).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AnalyticsCreatePreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnalyticsCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Recorded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalyticsCommit"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/api/v1/content-ideas/{id}/analytics/{snapshot_id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The internal id or the reference (IDEA-012).",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "snapshot_id",
+          "in": "path",
+          "required": true,
+          "description": "From GET .../analytics.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "correctAnalyticsSnapshot",
+        "summary": "Correct an analytics snapshot (an entry error). Preview first, then commit.",
+        "description": "Only what is sent changes. In metrics, a metric sent with a number replaces it and null removes it (unknown); metrics left out stay. The same rules as recording apply.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Optional when committing: a retry with the same key returns the first result.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "captured_at": {
+                    "type": "string",
+                    "description": "When the numbers were read (for a screenshot, when it was taken). Studio time as YYYY-MM-DDTHH:MM (see timezone), or a timestamp with Z or an offset (converted to studio time). Not before the published date, not in the future.",
+                    "examples": [
+                      "2026-12-20T14:30",
+                      "2026-12-20T06:30:00Z"
+                    ]
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "manual",
+                      "screenshot"
+                    ],
+                    "description": "Where the numbers came from: manual (typed in) or screenshot."
+                  },
+                  "metrics": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Only the metrics you have. Leave a metric out (or null) when it is unknown: it is never treated as zero.",
+                    "properties": {
+                      "views": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Views (whole number)."
+                      },
+                      "accounts_reached": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Unique viewers / accounts reached (whole number)."
+                      },
+                      "profile_visits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Profile visits (whole number)."
+                      },
+                      "non_follower_percent": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "Non-followers (percent, 0-100)."
+                      },
+                      "likes": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Likes (whole number)."
+                      },
+                      "comments": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Comments (whole number)."
+                      },
+                      "shares": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Shares (whole number)."
+                      },
+                      "saves": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Saves (whole number)."
+                      },
+                      "reposts": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Reposts (whole number)."
+                      },
+                      "average_watch_time_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 86400,
+                        "description": "Average watch time (seconds)."
+                      },
+                      "total_watch_time_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 100000000000,
+                        "description": "Total watch time (seconds)."
+                      },
+                      "video_duration_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 86400,
+                        "description": "Video duration (seconds)."
+                      },
+                      "skip_rate_percent": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "maximum": 100,
+                        "description": "Skip rate (percent, 0-100)."
+                      },
+                      "followers_gained": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Followers gained (whole number)."
+                      }
+                    }
+                  },
+                  "notes": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 2000
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "commit"
+                    ],
+                    "default": "preview",
+                    "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                  },
+                  "preview_token": {
+                    "type": "string",
+                    "description": "From the preview. Required to commit."
+                  },
+                  "user_approved": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "Required to commit. Send it only after the person approved the preview."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AnalyticsUpdatePreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnalyticsCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
     "/api/v1/content-metadata": {
       "get": {
         "operationId": "getContentMetadata",
@@ -1726,7 +2323,7 @@
         }
       },
       "E409": {
-        "description": "Duplicate, version or idempotency conflict.",
+        "description": "Duplicate, version, idempotency or analytics conflict (analytics_conflict, analytics_not_allowed, duplicate_snapshot).",
         "content": {
           "application/json": {
             "schema": {
@@ -2317,6 +2914,10 @@
                         "null"
                       ],
                       "description": "false: carried over from the target post date when per-platform publishing was introduced, not confirmed yet. null when there is no date."
+                    },
+                    "analytics_snapshots": {
+                      "type": "integer",
+                      "description": "How many performance snapshots this platform has (in full ideas). See GET /api/v1/content-ideas/{id}/analytics."
                     }
                   }
                 }
@@ -2840,12 +3441,42 @@
           "estimated_efforts",
           "publication_statuses",
           "idea_publication_statuses",
+          "analytics_metrics",
+          "analytics_sources",
           "field_labels",
           "limits",
           "series",
           "destinations"
         ],
         "properties": {
+          "analytics_metrics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label",
+                "unit"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "count",
+                    "seconds",
+                    "percent"
+                  ]
+                }
+              }
+            }
+          },
           "platforms": {
             "type": "array",
             "items": {
@@ -3017,6 +3648,25 @@
               }
             }
           },
+          "analytics_sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "label"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "field_labels": {
             "type": "object",
             "description": "By platform id: the names the website shows for caption and script on that platform's ideas, e.g. blog → Article draft / Article outline. Platforms not listed use Caption / Script.",
@@ -3076,6 +3726,640 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "AnalyticsSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "platform",
+          "captured_at",
+          "post_age_days",
+          "post_age",
+          "source",
+          "metrics",
+          "calculated",
+          "notes",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "null in a preview."
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "tiktok",
+              "ig-reel",
+              "ig-post",
+              "yt-short",
+              "yt-long",
+              "blog"
+            ]
+          },
+          "captured_at": {
+            "type": "string",
+            "description": "Studio time, YYYY-MM-DDTHH:MM."
+          },
+          "post_age_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Days from the published date to the capture date (0 = the day it was published)."
+          },
+          "post_age": {
+            "type": "string",
+            "description": "The same, in words."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "screenshot"
+            ],
+            "description": "Where the numbers came from: manual (typed in) or screenshot."
+          },
+          "metrics": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "views",
+              "accounts_reached",
+              "profile_visits",
+              "non_follower_percent",
+              "likes",
+              "comments",
+              "shares",
+              "saves",
+              "reposts",
+              "average_watch_time_seconds",
+              "total_watch_time_seconds",
+              "video_duration_seconds",
+              "skip_rate_percent",
+              "followers_gained"
+            ],
+            "description": "Every metric; null = not recorded.",
+            "properties": {
+              "views": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Views (whole number)."
+              },
+              "accounts_reached": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Unique viewers / accounts reached (whole number)."
+              },
+              "profile_visits": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Profile visits (whole number)."
+              },
+              "non_follower_percent": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Non-followers (percent, 0-100)."
+              },
+              "likes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Likes (whole number)."
+              },
+              "comments": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Comments (whole number)."
+              },
+              "shares": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Shares (whole number)."
+              },
+              "saves": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Saves (whole number)."
+              },
+              "reposts": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Reposts (whole number)."
+              },
+              "average_watch_time_seconds": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 86400,
+                "description": "Average watch time (seconds)."
+              },
+              "total_watch_time_seconds": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100000000000,
+                "description": "Total watch time (seconds)."
+              },
+              "video_duration_seconds": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 86400,
+                "description": "Video duration (seconds)."
+              },
+              "skip_rate_percent": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Skip rate (percent, 0-100)."
+              },
+              "followers_gained": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "Followers gained (whole number)."
+              }
+            }
+          },
+          "calculated": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "engagement_rate",
+              "save_rate",
+              "share_rate",
+              "follower_conversion",
+              "average_percent_watched"
+            ],
+            "description": "Worked out from this snapshot only. value_percent is null (with unavailable_reason) when a number is missing or the denominator is zero.",
+            "properties": {
+              "engagement_rate": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value_percent",
+                  "formula",
+                  "denominator"
+                ],
+                "description": "Engagement rate: (likes + comments + shares + saves) ÷ views.",
+                "properties": {
+                  "value_percent": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "formula": {
+                    "type": "string"
+                  },
+                  "denominator": {
+                    "type": "string",
+                    "description": "The metric divided by."
+                  },
+                  "unavailable_reason": {
+                    "type": "string"
+                  }
+                }
+              },
+              "save_rate": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value_percent",
+                  "formula",
+                  "denominator"
+                ],
+                "description": "Save rate: saves ÷ views.",
+                "properties": {
+                  "value_percent": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "formula": {
+                    "type": "string"
+                  },
+                  "denominator": {
+                    "type": "string",
+                    "description": "The metric divided by."
+                  },
+                  "unavailable_reason": {
+                    "type": "string"
+                  }
+                }
+              },
+              "share_rate": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value_percent",
+                  "formula",
+                  "denominator"
+                ],
+                "description": "Share rate: shares ÷ views.",
+                "properties": {
+                  "value_percent": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "formula": {
+                    "type": "string"
+                  },
+                  "denominator": {
+                    "type": "string",
+                    "description": "The metric divided by."
+                  },
+                  "unavailable_reason": {
+                    "type": "string"
+                  }
+                }
+              },
+              "follower_conversion": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value_percent",
+                  "formula",
+                  "denominator"
+                ],
+                "description": "Follower conversion: followers gained ÷ views.",
+                "properties": {
+                  "value_percent": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "formula": {
+                    "type": "string"
+                  },
+                  "denominator": {
+                    "type": "string",
+                    "description": "The metric divided by."
+                  },
+                  "unavailable_reason": {
+                    "type": "string"
+                  }
+                }
+              },
+              "average_percent_watched": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "value_percent",
+                  "formula",
+                  "denominator"
+                ],
+                "description": "Average % watched: average watch time ÷ video duration.",
+                "properties": {
+                  "value_percent": {
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "formula": {
+                    "type": "string"
+                  },
+                  "denominator": {
+                    "type": "string",
+                    "description": "The metric divided by."
+                  },
+                  "unavailable_reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the record was entered (not when the numbers were read)."
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last corrected."
+          }
+        }
+      },
+      "PlatformAnalytics": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platform",
+          "publication_status",
+          "published_date",
+          "eligible",
+          "snapshot_count",
+          "latest_snapshot_id",
+          "snapshots"
+        ],
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "tiktok",
+              "ig-reel",
+              "ig-post",
+              "yt-short",
+              "yt-long",
+              "blog"
+            ]
+          },
+          "publication_status": {
+            "type": "string",
+            "enum": [
+              "not-posted",
+              "scheduled",
+              "posted"
+            ]
+          },
+          "published_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "eligible": {
+            "type": "boolean",
+            "description": "Whether a snapshot can be recorded now."
+          },
+          "unavailable_reason": {
+            "type": "string",
+            "description": "Why not, when eligible is false."
+          },
+          "snapshot_count": {
+            "type": "integer"
+          },
+          "latest_snapshot_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "snapshots": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AnalyticsSnapshot"
+            },
+            "description": "Latest capture first."
+          }
+        }
+      },
+      "IdeaAnalytics": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "ref",
+          "version",
+          "timezone",
+          "platforms"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Studio timezone: what captured_at times are in."
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlatformAnalytics"
+            }
+          }
+        }
+      },
+      "AnalyticsCreatePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "preview_token",
+          "expires_at",
+          "id",
+          "ref",
+          "platform",
+          "proposed",
+          "existing_snapshots",
+          "next_step"
+        ],
+        "properties": {
+          "mode": {
+            "const": "preview"
+          },
+          "preview_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform": {
+            "type": "string"
+          },
+          "proposed": {
+            "$ref": "#/components/schemas/AnalyticsSnapshot"
+          },
+          "existing_snapshots": {
+            "type": "integer",
+            "description": "Snapshots this platform has already (kept as they are)."
+          },
+          "next_step": {
+            "type": "string"
+          }
+        }
+      },
+      "AnalyticsUpdatePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "id",
+          "ref",
+          "snapshot_id",
+          "changes"
+        ],
+        "properties": {
+          "mode": {
+            "const": "preview"
+          },
+          "preview_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform": {
+            "type": "string"
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "field",
+                "current",
+                "proposed"
+              ],
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "current": {},
+                "proposed": {}
+              }
+            }
+          },
+          "proposed": {
+            "$ref": "#/components/schemas/AnalyticsSnapshot"
+          },
+          "message": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string"
+          }
+        }
+      },
+      "AnalyticsCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "id",
+          "ref",
+          "version",
+          "snapshot"
+        ],
+        "properties": {
+          "mode": {
+            "const": "commit"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "type": "integer"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/AnalyticsSnapshot"
+          },
+          "changed_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unchanged": {
+            "type": "boolean"
+          },
+          "replayed": {
+            "type": "boolean"
           }
         }
       },

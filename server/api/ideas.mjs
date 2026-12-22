@@ -3,6 +3,7 @@
 import { cleanCards } from '../planner.mjs'
 import { IDEA_DEFAULTS, EXTRA_DEFAULTS, RANK_STEP, bottomRank, matchesSearch, rankNumbers, seriesNameProblem } from '../../shared/ideaBank.mjs'
 import { PRIORITIES, isDonePhase } from '../../shared/plannerFields.mjs'
+import { analyticsConflicts } from '../../shared/analytics.mjs'
 import { IDEA_PUBLICATION_STATUSES, applyPhase, ideaPublicationStatus, setPublication, syncPhase } from '../../shared/publishing.mjs'
 import { ApiError, FIELD, IDEA_FIELDS, PROTECTED_FIELDS, SUMMARY_FIELDS, checkPublications, checkValue, dedupe, dupKey, fieldError, norm, publicationsOut } from './fields.mjs'
 
@@ -365,6 +366,13 @@ export function planUpdate(body, row, rows, { newId, now, today, exclude = [] })
     card.preferredHook = ''
   }
   if (errors.length) throw new ApiError(400, 'validation_failed', 'The update isn’t valid.', errors)
+  // Publishing details can't change in a way that leaves recorded analytics invalid (unposting, a later published
+  // date, removing the platform). The analytics have to be dealt with first.
+  const conflicts = analyticsConflicts(card)
+  if (conflicts.length) {
+    throw new ApiError(409, 'analytics_conflict', `${conflicts[0].message} Nothing was changed.`,
+      conflicts.map((item) => fieldError(item.code === 'platform_removed' ? 'platforms' : `publications.${item.platform}`, item.code, item.message)))
+  }
 
   card.updated = now
   const [clean] = cleanCards([...rows.filter((item) => item.card.kind === 'series').map((item) => item.card), card]).filter((item) => item.id === card.id)

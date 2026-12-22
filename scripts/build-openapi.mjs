@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { IDEA_FIELDS, GROUPS, PROTECTED_FIELDS, SUMMARY_FIELDS } from '../server/api/fields.mjs'
 import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, URL_MAX } from '../shared/publishing.mjs'
 import { PLATFORMS } from '../shared/plannerFields.mjs'
+import { METRICS, NOTES_MAX, RATES, SOURCES } from '../shared/analytics.mjs'
 const PLATFORM_IDS = PLATFORMS.map((p) => p.id)
 const PUBLICATION_STATUS_IDS = PUBLICATION_STATUSES.map((s) => s.id)
 import { LIST_PARAMS, MAX_BATCH, MAX_PAGE_SIZE, PAGE_SIZE } from '../server/api/ideas.mjs'
@@ -51,6 +52,45 @@ const PUBLICATION_OUTPUT = {
     published_date: { type: ['string', 'null'], format: 'date', description: 'Only while status is posted.' },
     url: { type: ['string', 'null'] },
     date_verified: { type: ['boolean', 'null'], description: 'false: carried over from the target post date when per-platform publishing was introduced, not confirmed yet. null when there is no date.' },
+    analytics_snapshots: { type: 'integer', description: 'How many performance snapshots this platform has (in full ideas). See GET /api/v1/content-ideas/{id}/analytics.' },
+  },
+}
+
+// ---- Analytics ----
+const metricSchema = (metric, nullable) => ({
+  type: nullable ? [metric.unit === 'count' ? 'integer' : 'number', 'null'] : (metric.unit === 'count' ? 'integer' : 'number'),
+  minimum: 0,
+  ...(metric.unit === 'percent' && { maximum: 100 }),
+  ...(metric.max && { maximum: metric.max }),
+  description: `${metric.label}${metric.unit === 'seconds' ? ' (seconds)' : metric.unit === 'percent' ? ' (percent, 0-100)' : ' (whole number)'}.`,
+})
+const METRICS_INPUT = { type: 'object', additionalProperties: false, description: 'Only the metrics you have. Leave a metric out (or null) when it is unknown: it is never treated as zero.', properties: Object.fromEntries(METRICS.map((metric) => [metric.api, metricSchema(metric, true)])) }
+const METRICS_OUTPUT = { type: 'object', additionalProperties: false, required: METRICS.map((metric) => metric.api), description: 'Every metric; null = not recorded.', properties: Object.fromEntries(METRICS.map((metric) => [metric.api, metricSchema(metric, true)])) }
+const CAPTURED_AT = { type: 'string', description: 'When the numbers were read (for a screenshot, when it was taken). Studio time as YYYY-MM-DDTHH:MM (see timezone), or a timestamp with Z or an offset (converted to studio time). Not before the published date, not in the future.', examples: ['2026-12-20T14:30', '2026-12-20T06:30:00Z'] }
+const SOURCE = { type: 'string', enum: SOURCES.map((source) => source.id), description: 'Where the numbers came from: manual (typed in) or screenshot.' }
+const ANALYTICS_CONTROL = { mode: CONTROL_MODE(), preview_token: { type: 'string', description: 'From the preview. Required to commit.' }, user_approved: { type: 'boolean', const: true, description: 'Required to commit. Send it only after the person approved the preview.' } }
+function CONTROL_MODE() { return { type: 'string', enum: ['preview', 'commit'], default: 'preview', description: 'preview (default) changes nothing; commit applies a previewed, approved request.' } }
+const SNAPSHOT_OUTPUT = {
+  type: 'object', additionalProperties: false, required: ['id', 'platform', 'captured_at', 'post_age_days', 'post_age', 'source', 'metrics', 'calculated', 'notes', 'created_at', 'updated_at'],
+  properties: {
+    id: { type: ['string', 'null'], description: 'null in a preview.' },
+    platform: { type: 'string', enum: PLATFORM_IDS },
+    captured_at: { type: 'string', description: 'Studio time, YYYY-MM-DDTHH:MM.' },
+    post_age_days: { type: ['integer', 'null'], description: 'Days from the published date to the capture date (0 = the day it was published).' },
+    post_age: { type: 'string', description: 'The same, in words.' },
+    source: SOURCE,
+    metrics: METRICS_OUTPUT,
+    calculated: {
+      type: 'object', additionalProperties: false, required: RATES.map((rate) => rate.id),
+      description: 'Worked out from this snapshot only. value_percent is null (with unavailable_reason) when a number is missing or the denominator is zero.',
+      properties: Object.fromEntries(RATES.map((rate) => [rate.id, {
+        type: 'object', additionalProperties: false, required: ['value_percent', 'formula', 'denominator'], description: `${rate.label}: ${rate.formula}.`,
+        properties: { value_percent: { type: ['number', 'null'] }, formula: { type: 'string' }, denominator: { type: 'string', description: 'The metric divided by.' }, unavailable_reason: { type: 'string' } },
+      }])),
+    },
+    notes: { type: ['string', 'null'] },
+    created_at: { type: ['string', 'null'], format: 'date-time', description: 'When the record was entered (not when the numbers were read).' },
+    updated_at: { type: ['string', 'null'], format: 'date-time', description: 'When it was last corrected.' },
   },
 }
 const IDEA_PUBLICATION_STATUS = { type: 'string', enum: IDEA_PUBLICATION_STATUSES.map((status) => status.id), description: 'Worked out from the platforms: posted on every platform, partially-posted on some, scheduled (none posted, one scheduled) or not-posted.' }
@@ -181,6 +221,7 @@ export function buildSpec() {
         'Optional text fields left empty are omitted from list summaries and null in full ideas.',
         'An idea can be for any number of platforms (platforms: a list of ids, e.g. ["tiktok", "blog"]); it is still one idea with one phase, post date, caption, script and shot list. The older single "platform" field is still accepted on writes (deprecated) and never removes a platform.',
         'Each platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.',
+        'Performance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea\'s other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Deleting a snapshot is done on the website.',
         'Blog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata).',
       ].join('\n\n'),
     },
@@ -233,6 +274,44 @@ export function buildSpec() {
           responses: { 200: json({ oneOf: [ref('UpdatePreview'), ref('UpdateCommit')] }), ...errors(400, 401, 403, 404, 409, 413, 429, 500, 503) },
         },
       },
+      '/api/v1/content-ideas/{id}/analytics': {
+        parameters: [{ name: 'id', in: 'path', required: true, description: 'The internal id or the reference (IDEA-012).', schema: { type: 'string' } }],
+        get: {
+          operationId: 'getIdeaAnalytics', summary: 'Performance snapshots for each of an idea’s platforms, latest capture first, with whether more can be added.',
+          parameters: [{ name: 'platform', in: 'query', required: false, description: 'Only this platform.', schema: { type: 'string', enum: PLATFORM_IDS } }],
+          responses: { 200: json(ref('IdeaAnalytics')), ...errors(400, 401, 404, 429, 500, 503) },
+        },
+        post: {
+          operationId: 'recordAnalyticsSnapshot', summary: 'Record a new analytics snapshot for one platform. Preview first, then commit.',
+          description: 'Adds a snapshot; earlier snapshots are never changed, and nothing else about the idea is touched (no expected_version needed). Only for a platform marked posted with a published date that is not in the future (409 analytics_not_allowed otherwise). A snapshot at the same capture time, or with the same numbers on the same day, is refused (409 duplicate_snapshot). Snapshots are cumulative readings of one post: compare them over time, never add them up.',
+          parameters: [idempotencyHeader(true)],
+          requestBody: { required: true, content: { 'application/json': { schema: {
+            type: 'object', additionalProperties: false, required: ['platform', 'captured_at'],
+            properties: { platform: { type: 'string', enum: PLATFORM_IDS }, captured_at: CAPTURED_AT, source: { ...SOURCE, default: 'manual' }, metrics: METRICS_INPUT, notes: { type: ['string', 'null'], maxLength: NOTES_MAX, description: 'Qualitative notes about how it performed.' }, ...ANALYTICS_CONTROL },
+          } } } },
+          responses: {
+            200: json({ oneOf: [ref('AnalyticsCreatePreview'), ref('AnalyticsCommit')] }, 'A preview, or a replayed commit (same Idempotency-Key).'),
+            201: json(ref('AnalyticsCommit'), 'Recorded.'),
+            ...errors(400, 401, 403, 404, 409, 413, 429, 500, 503),
+          },
+        },
+      },
+      '/api/v1/content-ideas/{id}/analytics/{snapshot_id}': {
+        parameters: [
+          { name: 'id', in: 'path', required: true, description: 'The internal id or the reference (IDEA-012).', schema: { type: 'string' } },
+          { name: 'snapshot_id', in: 'path', required: true, description: 'From GET .../analytics.', schema: { type: 'string' } },
+        ],
+        patch: {
+          operationId: 'correctAnalyticsSnapshot', summary: 'Correct an analytics snapshot (an entry error). Preview first, then commit.',
+          description: 'Only what is sent changes. In metrics, a metric sent with a number replaces it and null removes it (unknown); metrics left out stay. The same rules as recording apply.',
+          parameters: [idempotencyHeader(false)],
+          requestBody: { required: true, content: { 'application/json': { schema: {
+            type: 'object', additionalProperties: false,
+            properties: { captured_at: CAPTURED_AT, source: SOURCE, metrics: METRICS_INPUT, notes: { type: ['string', 'null'], maxLength: NOTES_MAX }, ...ANALYTICS_CONTROL },
+          } } } },
+          responses: { 200: json({ oneOf: [ref('AnalyticsUpdatePreview'), ref('AnalyticsCommit')] }), ...errors(400, 401, 403, 404, 409, 413, 429, 500, 503) },
+        },
+      },
       '/api/v1/content-metadata': {
         get: { operationId: 'getContentMetadata', summary: 'Allowed values, limits, series and destinations used so far.', responses: { 200: json(ref('Metadata')), ...errors(401, 429, 500, 503) } },
       },
@@ -247,7 +326,7 @@ export function buildSpec() {
     },
     components: {
       securitySchemes: { integrationToken: { type: 'http', scheme: 'bearer', description: 'An integration token (csk_...). Read-only tokens can call GET endpoints only.' } },
-      responses: Object.fromEntries([[400, 'Invalid request (details lists each field).'], [401, 'Missing, wrong, expired or revoked credential.'], [403, 'The credential can only read.'], [404, 'No such idea.'], [409, 'Duplicate, version or idempotency conflict.'], [413, 'Request too large.'], [429, 'Too many requests.'], [500, 'Unexpected server error.'], [503, 'Not set up or temporarily unavailable.']]
+      responses: Object.fromEntries([[400, 'Invalid request (details lists each field).'], [401, 'Missing, wrong, expired or revoked credential.'], [403, 'The credential can only read.'], [404, 'No such idea.'], [409, 'Duplicate, version, idempotency or analytics conflict (analytics_conflict, analytics_not_allowed, duplicate_snapshot).'], [413, 'Request too large.'], [429, 'Too many requests.'], [500, 'Unexpected server error.'], [503, 'Not set up or temporarily unavailable.']]
         .map(([code, description]) => [`E${code}`, json(ref('Error'), description)])),
       schemas: {
         Error: { type: 'object', additionalProperties: false, required: ['error'], properties: { error: { type: 'object', additionalProperties: false, required: ['code', 'message'], properties: {
@@ -293,14 +372,44 @@ export function buildSpec() {
         },
         Metadata: {
           type: 'object', additionalProperties: false,
-          required: ['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts', 'publication_statuses', 'idea_publication_statuses', 'field_labels', 'limits', 'series', 'destinations'],
+          required: ['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts', 'publication_statuses', 'idea_publication_statuses', 'analytics_metrics', 'analytics_sources', 'field_labels', 'limits', 'series', 'destinations'],
           properties: {
-            ...Object.fromEntries(['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts', 'publication_statuses', 'idea_publication_statuses'].map((name) => [name, { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'label'], properties: { id: { type: 'string' }, label: { type: 'string' } } } }])),
+            analytics_metrics: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'label', 'unit'], properties: { id: { type: 'string' }, label: { type: 'string' }, unit: { type: 'string', enum: ['count', 'seconds', 'percent'] } } } },
+            ...Object.fromEntries(['platforms', 'phases', 'priorities', 'content_types', 'content_pillars', 'footage_statuses', 'estimated_efforts', 'publication_statuses', 'idea_publication_statuses', 'analytics_sources'].map((name) => [name, { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'label'], properties: { id: { type: 'string' }, label: { type: 'string' } } } }])),
             field_labels: { type: 'object', description: 'By platform id: the names the website shows for caption and script on that platform\'s ideas, e.g. blog → Article draft / Article outline. Platforms not listed use Caption / Script.', additionalProperties: { type: 'object', additionalProperties: false, required: ['caption', 'script'], properties: { caption: { type: 'string' }, script: { type: 'string' } } } },
             limits: { type: 'object', additionalProperties: { type: 'object', additionalProperties: false, properties: { max_length: { type: 'integer' }, max_items: { type: 'integer' } } } },
             series: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'name'], properties: { id: { type: 'string' }, name: { type: 'string' } } } },
             destinations: { type: 'array', items: { type: 'string' } },
           },
+        },
+        AnalyticsSnapshot: SNAPSHOT_OUTPUT,
+        PlatformAnalytics: {
+          type: 'object', additionalProperties: false, required: ['platform', 'publication_status', 'published_date', 'eligible', 'snapshot_count', 'latest_snapshot_id', 'snapshots'],
+          properties: {
+            platform: { type: 'string', enum: PLATFORM_IDS }, publication_status: { type: 'string', enum: PUBLICATION_STATUS_IDS }, published_date: { type: ['string', 'null'], format: 'date' },
+            eligible: { type: 'boolean', description: 'Whether a snapshot can be recorded now.' }, unavailable_reason: { type: 'string', description: 'Why not, when eligible is false.' },
+            snapshot_count: { type: 'integer' }, latest_snapshot_id: { type: ['string', 'null'] }, snapshots: { type: 'array', items: ref('AnalyticsSnapshot'), description: 'Latest capture first.' },
+          },
+        },
+        IdeaAnalytics: {
+          type: 'object', additionalProperties: false, required: ['id', 'ref', 'version', 'timezone', 'platforms'],
+          properties: { id: { type: 'string' }, ref: { type: ['string', 'null'] }, version: { type: 'integer' }, timezone: { type: 'string', description: 'Studio timezone: what captured_at times are in.' }, platforms: { type: 'array', items: ref('PlatformAnalytics') } },
+        },
+        AnalyticsCreatePreview: {
+          type: 'object', additionalProperties: false, required: ['mode', 'preview_token', 'expires_at', 'id', 'ref', 'platform', 'proposed', 'existing_snapshots', 'next_step'],
+          properties: { mode: { const: 'preview' }, preview_token: { type: 'string' }, expires_at: { type: 'string', format: 'date-time' }, id: { type: 'string' }, ref: { type: ['string', 'null'] }, platform: { type: 'string' }, proposed: ref('AnalyticsSnapshot'), existing_snapshots: { type: 'integer', description: 'Snapshots this platform has already (kept as they are).' }, next_step: { type: 'string' } },
+        },
+        AnalyticsUpdatePreview: {
+          type: 'object', additionalProperties: false, required: ['mode', 'id', 'ref', 'snapshot_id', 'changes'],
+          properties: {
+            mode: { const: 'preview' }, preview_token: { type: 'string' }, expires_at: { type: 'string', format: 'date-time' }, id: { type: 'string' }, ref: { type: ['string', 'null'] }, platform: { type: 'string' }, snapshot_id: { type: 'string' },
+            changes: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['field', 'current', 'proposed'], properties: { field: { type: 'string' }, current: {}, proposed: {} } } },
+            proposed: ref('AnalyticsSnapshot'), message: { type: 'string' }, next_step: { type: 'string' },
+          },
+        },
+        AnalyticsCommit: {
+          type: 'object', additionalProperties: false, required: ['mode', 'id', 'ref', 'version', 'snapshot'],
+          properties: { mode: { const: 'commit' }, id: { type: 'string' }, ref: { type: ['string', 'null'] }, version: { type: 'integer' }, snapshot: ref('AnalyticsSnapshot'), changed_fields: { type: 'array', items: { type: 'string' } }, unchanged: { type: 'boolean' }, replayed: { type: 'boolean' } },
         },
         SeriesPreview: {
           type: 'object', additionalProperties: false, required: ['mode'],

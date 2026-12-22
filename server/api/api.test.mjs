@@ -361,8 +361,8 @@ test('publications: created with an idea, shown in full ideas and summaries, and
   assert.equal(summary(rows[0]).publication_status, 'partially-posted')
   const full = detail(rows[0], {})
   assert.deepEqual(full.publishing.publications, [
-    { platform: 'tiktok', status: 'posted', published_date: '2026-11-01', url: null, date_verified: true },
-    { platform: 'ig-reel', status: 'not-posted', published_date: null, url: null, date_verified: null },
+    { platform: 'tiktok', status: 'posted', published_date: '2026-11-01', url: null, date_verified: true, analytics_snapshots: 0 },
+    { platform: 'ig-reel', status: 'not-posted', published_date: null, url: null, date_verified: null, analytics_snapshots: 0 },
   ])
   assert.equal(full.publishing.publication_status, 'partially-posted')
   const ids = (qs) => listIdeas(rows, parseListQuery(new URLSearchParams(qs)), {}).items.map((r) => r.card.id).sort()
@@ -370,4 +370,14 @@ test('publications: created with an idea, shown in full ideas and summaries, and
   assert.deepEqual(ids('publication_status=posted,not-posted'), ['f', 'n'])
   assert.throws(() => parseListQuery(new URLSearchParams('publication_status=live')), (error) => error.details[0].field === 'publication_status')
   assert.deepEqual(metadataValues().publication_statuses.map((s) => s.id), ['not-posted', 'scheduled', 'posted'])
+})
+
+test('analytics capture times: studio time as sent, or a timestamp converted to studio time; anything else refused', async () => {
+  const { studioTime } = await import('./analytics.mjs')
+  assert.equal(studioTime('2026-12-20T14:30', 'Asia/Singapore'), '2026-12-20T14:30')
+  assert.equal(studioTime('2026-12-20T14:30:59', 'Asia/Singapore'), '2026-12-20T14:30')
+  assert.equal(studioTime('2026-12-20T06:30:00Z', 'Asia/Singapore'), '2026-12-20T14:30')
+  assert.equal(studioTime('2026-12-20T23:30:00-05:00', 'Asia/Singapore'), '2026-12-21T12:30') // crosses midnight
+  assert.equal(studioTime('2026-12-20T06:30:00Z', 'Pacific/Honolulu'), '2026-12-19T20:30')
+  for (const bad of ['2026-12-20', '2026-02-30T10:00', '20/12/2026 14:30', '2026-12-20T25:00', 1734700000, null]) assert.equal(studioTime(bad, 'Asia/Singapore'), null, String(bad))
 })

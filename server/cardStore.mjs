@@ -6,6 +6,7 @@
 // loaded it (in ChatGPT, or another tab) is refused instead of overwritten. Until that migration has been run, the
 // store falls back to the original way (read the table, save the whole list), so nothing breaks in the meantime.
 import { cleanCards } from './planner.mjs'
+import { analyticsSaveProblem } from '../shared/analytics.mjs'
 
 const quote = (id) => `"${String(id).replace(/(["\\])/g, '\\$1')}"`
 
@@ -19,6 +20,9 @@ export class CardConflict extends Error {
     this.ids = ids
   }
 }
+
+// A save that would leave an idea's analytics invalid (see shared/analytics.mjs). Nothing is saved.
+export class AnalyticsConflict extends Error {}
 
 const tooMany = (existing, removed) => existing > 4 && removed > existing / 2
 
@@ -78,13 +82,20 @@ export function supabaseStore({ url, anon, token }, fetchImpl = fetch) {
 
   /**
    * Saves changes. save: cards as the page has them (with the version it loaded, or none for a new card).
-   * remove: ids, or [{ id, version }]. Throws CardConflict if any of them changed since that version.
+   * remove: ids, or [{ id, version }]. Throws CardConflict if any of them changed since that version, and
+   * AnalyticsConflict if a saved idea's analytics wouldn't fit its publishing details. now: "YYYY-MM-DDTHH:MM" in
+   * studio time, the latest a new snapshot may be captured.
    */
-  async function apply({ save = [], remove = [] }) {
+  async function apply({ save = [], remove = [], now = '9999-12-31T23:59' }) {
     const { cards, meta } = await load()
     const removeIds = remove.map((item) => (typeof item === 'string' ? item : item.id))
     const removedVersion = (id) => remove.find((item) => typeof item === 'object' && item.id === id)?.version
     const next = applyChanges(cards, { save, remove: removeIds })
+    const sentIds = new Set(save.map((card) => card.id))
+    for (const card of next.filter((item) => item.kind === 'content' && sentIds.has(item.id))) {
+      const problem = analyticsSaveProblem(cards.find((item) => item.id === card.id), card, now)
+      if (problem) throw new AnalyticsConflict(problem)
+    }
     if (tooMany(cards.length, cards.length - next.length)) throw new TooManyDeletes('That save would delete most of the planner, so it was refused.')
     if (legacy) return writeAll(next)
 
