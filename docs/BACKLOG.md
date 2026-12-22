@@ -7,8 +7,10 @@ Planned work that isn't scheduled into a release yet. Newest decisions first.
 - Done (December 2026): each platform has its own publication status, published date and link
   (`shared/publishing.mjs`), and the dashboard's posting rhythm and content balance use those dates instead of target
   post dates. Dates carried over for old single-platform posts are marked unverified until confirmed.
-- Still to do: performance analytics are out of scope until designed (views, saves, follower data, platform
-  integrations).
+- Done (December 2026): performance snapshots per platform on the idea page and in the API (`shared/analytics.mjs`),
+  entered by hand or from screenshots, with calculated rates and history.
+- Still to do: cross-content analytics reporting (Task 2B); automatic integrations with the platforms (the snapshot's
+  `source` is ready for a new value); checkpoints and reminders were left out on purpose.
 
 ## Technical improvements
 

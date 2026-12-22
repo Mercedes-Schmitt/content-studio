@@ -4,22 +4,24 @@ import { EFFORTS, FOOTAGE, LIMITS, PILLARS, writingLabel } from '../../shared/pl
 import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, applyPhase, confirmDate, ideaPublicationStatus, isUrl, publicationOf, publicationsOf, setPublication, syncPhase } from '../../shared/publishing.mjs'
 import { EXTRA_DEFAULTS, destinationsOf, finishedIdea, hasUnsavedChanges, shotProgress } from '../../shared/ideaBank.mjs'
 import { setLeaveGuard } from '../leaveGuard.js'
-import { PHASES, PLATFORMS, PRIORITIES, TYPES, PlatformIcon, labelOf, today } from './bits.jsx'
+import { PHASES, PLATFORMS, PRIORITIES, TYPES, PlatformIcon, formatDate, labelOf, today } from './bits.jsx'
 import { CopyButton, MoreMenu, ShotList } from './controls.jsx'
 import { SeriesPicker } from './SeriesPicker.jsx'
+import { Performance, performanceSummary } from './Performance.jsx'
+import { analyticsConflicts } from '../../shared/analytics.mjs'
 
 const LEAVE_WARNING = 'You have changes that aren’t saved. Leave without saving?'
 const SECTIONS_KEY = 'studio-idea-sections'
-const DEFAULT_OPEN = { concept: true, creative: false, production: false, publishing: true }
+const DEFAULT_OPEN = { concept: true, creative: false, production: false, publishing: true, performance: true }
 const savedSections = () => { try { return { ...DEFAULT_OPEN, ...JSON.parse(localStorage.getItem(SECTIONS_KEY) || '{}') } } catch { return DEFAULT_OPEN } }
 
-const draftOf = (card) => ({ ...EXTRA_DEFAULTS, ...card, hooks: card.hooks?.length ? card.hooks : [''], shots: card.shots || [], types: card.types || [], platforms: card.platforms || [], publications: card.publications || {} })
+const draftOf = (card) => ({ ...EXTRA_DEFAULTS, ...card, hooks: card.hooks?.length ? card.hooks : [''], shots: card.shots || [], types: card.types || [], platforms: card.platforms || [], publications: card.publications || {}, analytics: card.analytics || {} })
 
 /**
  * One idea on its own page, for a new idea and for viewing or changing an existing one. Sections fold away; the title,
  * phase, Back and Save stay at the top. Leaving with unsaved changes asks first.
  */
-export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDelete, onBack, seriesNames, seriesActions }) {
+export function IdeaPage({ card, isNew, cards, rank, onSave, onSaveAnalytics, onDuplicate, onDelete, onBack, seriesNames, seriesActions }) {
   const [draft, setDraft] = useState(() => draftOf(card))
   const [saved, setSaved] = useState(() => draftOf(card)) // what's stored, to tell whether anything changed
   const [stored, setStored] = useState(!isNew)
@@ -52,13 +54,29 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
   const set = (field) => (event) => change({ [field]: event.target.value })
   // Kept in the same order as the list, so the same choices always save the same way.
   // A new platform starts not posted, so a posted idea becomes partially posted (the Posted phase follows).
+  // A change that would leave recorded analytics invalid (unposting, a later published date, removing the platform)
+  // is refused with the reason, until those analytics are deleted under Performance (shared/analytics.mjs).
+  const allowedWithAnalytics = (next) => {
+    const conflict = analyticsConflicts(next)[0]
+    if (conflict) { setProblem(conflict.message); setOpen('performance', true) }
+    return !conflict
+  }
   const togglePlatform = (id) => {
     const platforms = PLATFORMS.map((p) => p.id).filter((p) => (p === id ? !draft.platforms.includes(id) : draft.platforms.includes(p)))
-    change({ platforms, phase: syncPhase({ ...draft, platforms }).phase })
+    const next = syncPhase({ ...draft, platforms })
+    if (allowedWithAnalytics(next)) change({ platforms, phase: next.phase })
   }
   // Publication details per platform, and the phase, follow the rules in shared/publishing.mjs.
-  const changePublication = (platform, fields) => { const next = setPublication(draft, platform, fields, today()); change({ publications: next.publications, phase: next.phase }) }
-  const changePhase = (phase) => { const next = applyPhase(draft, phase, today()); change({ publications: next.publications, phase: next.phase }) }
+  const changePublication = (platform, fields) => { const next = setPublication(draft, platform, fields, today()); if (allowedWithAnalytics(next)) change({ publications: next.publications, phase: next.phase }) }
+  const changePhase = (phase) => { const next = applyPhase(draft, phase, today()); if (allowedWithAnalytics(next)) change({ publications: next.publications, phase: next.phase }) }
+  // Analytics save straight away, on their own: the idea's other unsaved changes stay unsaved.
+  const saveAnalytics = (analytics, message) => {
+    onSaveAnalytics(analytics)
+    setSaved((current) => ({ ...current, analytics }))
+    setDraft((current) => ({ ...current, analytics }))
+    setProblem('')
+    setNote(message)
+  }
   const toggleType = (type) => change({ types: draft.types.includes(type) ? draft.types.filter((t) => t !== type) : [...draft.types, type] })
   // Editing the preferred hook keeps it preferred; removing it clears the choice.
   const setHook = (index, value) => setDraft((current) => {
@@ -76,6 +94,7 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
     if (!finished.title) { setProblem('Give the idea a title first.'); setOpen('concept', true); setTimeout(() => titleRef.current?.focus()); return null }
     const badLink = publicationsOf(finished).find((item) => item.url && !isUrl(item.url))
     if (badLink) { setProblem(`The ${labelOf(PLATFORMS, badLink.platform)} link needs to be a full web address starting with https://`); setOpen('publishing', true); return null }
+    if (!allowedWithAnalytics(finished)) return null
     onSave(finished)
     dirtyRef.current = false
     setSaved(draftOf(finished))
@@ -106,6 +125,8 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
   const shots = shotProgress(draft.shots)
   const filled = (...values) => values.filter((value) => (Array.isArray(value) ? value.length : value)).length
   const title = draft.title.trim() || (isNew ? 'New idea' : 'Untitled idea')
+  // Platforms whose publishing details differ from what's saved: analytics wait until they're saved.
+  const pendingPlatforms = saved.platforms.filter((id) => !draft.platforms.includes(id) || JSON.stringify(publicationOf(draft, id)) !== JSON.stringify(publicationOf(saved, id)))
 
   return (
     <form
@@ -139,7 +160,7 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
       </div>
       {problem && <p className="field-error idea-problem" role="alert">{problem}</p>}
 
-      <Section id="concept" title="Concept" open={open.concept} onToggle={setOpen} summary={filled(draft.inspiration, draft.destination, draft.seriesId, draft.pillar, draft.effort) ? [draft.destination, seriesNames[draft.seriesId], labelOf(PILLARS, draft.pillar)].filter(Boolean).join(' · ') : ''}>
+      <Section id="concept" title="Concept" open={open.concept} onToggle={setOpen} summary={[draft.destination, seriesNames[draft.seriesId], labelOf(PILLARS, draft.pillar), `${labelOf(PRIORITIES, draft.priority).toLowerCase()} priority`, draft.postDate && `target ${formatDate(draft.postDate, true)}`].filter(Boolean).join(' · ')}>
         <label>Idea title<input ref={titleRef} value={draft.title} onChange={set('title')} placeholder="e.g. Penang street food in one minute" maxLength={200} /></label>
         <label>Inspiration<textarea value={draft.inspiration} onChange={set('inspiration')} rows={2} placeholder="A link, a creator, a moment that sparked it…" maxLength={2000} /></label>
         <div className="field-row">
@@ -156,6 +177,10 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
           <label>Estimated effort
             <select value={draft.effort} onChange={set('effort')}><option value="">Not set</option>{EFFORTS.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}</select>
           </label>
+        </div>
+        <div className="field-row">
+          <label>Priority<select value={draft.priority} onChange={set('priority')}>{PRIORITIES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
+          <label>Target post date<input type="date" value={draft.postDate} onChange={set('postDate')} /></label>
         </div>
       </Section>
 
@@ -205,7 +230,15 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
         <label>Notes<textarea value={draft.notes} onChange={set('notes')} rows={3} maxLength={5000} /></label>
       </Section>
 
-      <Section id="publishing" title="Publishing" open={open.publishing} onToggle={setOpen} summary={[draft.platforms.map((id) => labelOf(PLATFORMS, id)).join(', '), draft.platforms.length > 0 && labelOf(IDEA_PUBLICATION_STATUSES, pubStatus).toLowerCase(), draft.postDate && `target ${draft.postDate}`].filter(Boolean).join(' · ')}>
+      <Section id="publishing" title="Publishing" open={open.publishing} onToggle={setOpen} summary={[draft.platforms.map((id) => labelOf(PLATFORMS, id)).join(', '), draft.platforms.length > 0 && labelOf(IDEA_PUBLICATION_STATUSES, pubStatus).toLowerCase()].filter(Boolean).join(' · ')}>
+        <fieldset className="pill-pick">
+          <legend>Phase{draft.platforms.length > 0 && <span className="legend-note">Posted is set from the platforms below</span>}</legend>
+          {PHASES.map((phase) => (
+            <label key={phase.id} className={draft.phase === phase.id ? 'chosen' : ''}>
+              <input type="radio" name="phase" value={phase.id} checked={draft.phase === phase.id} onChange={() => changePhase(phase.id)} />{phase.label}
+            </label>
+          ))}
+        </fieldset>
         <fieldset className="pill-pick">
           <legend>Platforms (pick any, or none yet)</legend>
           {PLATFORMS.map((platform) => (
@@ -249,26 +282,20 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
             })}
           </fieldset>
         )}
-        <fieldset className="pill-pick">
-          <legend>Phase{draft.platforms.length > 0 && <span className="legend-note">Posted is set from the platforms above</span>}</legend>
-          {PHASES.map((phase) => (
-            <label key={phase.id} className={draft.phase === phase.id ? 'chosen' : ''}>
-              <input type="radio" name="phase" value={phase.id} checked={draft.phase === phase.id} onChange={() => changePhase(phase.id)} />{phase.label}
-            </label>
-          ))}
-        </fieldset>
-        <div className="field-row three">
-          <label>Priority<select value={draft.priority} onChange={set('priority')}>{PRIORITIES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
-          <label>Target post date<input type="date" value={draft.postDate} onChange={set('postDate')} /></label>
-          <label>Idea created<input type="date" value={draft.ideaDate} onChange={set('ideaDate')} /></label>
-        </div>
       </Section>
+
+      <Section id="performance" title="Performance" open={open.performance} onToggle={setOpen} summary={performanceSummary(saved)}>
+        <Performance stored={saved} isSaved={stored} pending={pendingPlatforms} onSaveAnalytics={saveAnalytics} />
+      </Section>
+
+      {/* Set when the idea is made; shown, not edited. */}
+      {draft.ideaDate && <p className="idea-created">Idea created {formatDate(draft.ideaDate, true)}</p>}
 
       {confirmDelete && createPortal(
         <div className="dialog-backdrop" onMouseDown={() => setConfirmDelete(false)}>
           <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-idea-title" onMouseDown={(event) => event.stopPropagation()}>
             <div className="dialog-head"><h2 id="delete-idea-title">Delete this idea?</h2></div>
-            <p>“{saved.title}” and everything in it (hooks, {captionLabel.toLowerCase()}, {scriptLabel.toLowerCase()}, shot list) will be gone. This can’t be undone.</p>
+            <p>“{saved.title}” and everything in it (hooks, {captionLabel.toLowerCase()}, {scriptLabel.toLowerCase()}, shot list{performanceSummary(saved) ? ', analytics' : ''}) will be gone. This can’t be undone.</p>
             <div className="dialog-actions">
               <button type="button" className="button" onClick={() => setConfirmDelete(false)} autoFocus>Keep it</button>
               <button type="button" className="button danger" onClick={() => { dirtyRef.current = false; onDelete(card) }}>Delete idea</button>

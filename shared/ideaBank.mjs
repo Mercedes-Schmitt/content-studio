@@ -109,7 +109,7 @@ export function withoutSeries(cards, seriesId, stamp) {
 
 // What a new idea starts with (the New idea page, Paste a list and the API): only the title is needed.
 export const IDEA_DEFAULTS = {
-  kind: 'content', phase: 'concept', priority: 'medium', types: [], platforms: [], publications: {}, postDate: '',
+  kind: 'content', phase: 'concept', priority: 'medium', types: [], platforms: [], publications: {}, analytics: {}, postDate: '',
   inspiration: '', hooks: [], caption: '', music: '', script: '', notes: '',
 }
 

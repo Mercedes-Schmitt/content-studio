@@ -68,10 +68,11 @@ export function usePlanner() {
       .catch((error) => {
         saving.current = false
         again.current = false
-        if (error.status === 409 && (error.body?.conflict || error.body?.reload)) {
+        // Refused because of a conflict, or because it would leave analytics invalid: show what's stored again.
+        if (error.status === 409 && (error.body?.conflict || error.body?.reload || error.body?.analytics)) {
           setStatus(error.body.conflict
             ? 'That idea was changed somewhere else, so your last change wasn’t saved. The planner now shows the latest version.'
-            : error.message)
+            : error.body.analytics ? `${error.message} Your last change wasn’t saved.` : error.message)
           load().then(() => setGeneration((value) => value + 1)).catch(() => {})
           return
         }
@@ -97,6 +98,8 @@ export function usePlanner() {
     save(next)
   }
   const remove = (card) => save(latest.current.filter((item) => item.id !== card.id))
+  // Changes some fields of one stored card, leaving the rest as stored (analytics save this way).
+  const patch = (id, fields) => { const current = latest.current.find((item) => item.id === id); if (current) upsert({ ...current, ...fields }) }
 
   // Fetches the latest cards again (the dashboard does when you come back to it, so changes made elsewhere, like in
   // ChatGPT, show up). Skipped while changes are waiting to be saved, so nothing typed here is lost.
@@ -105,5 +108,5 @@ export function usePlanner() {
     return load().then(() => setStatus('')).catch(() => { if (!latest.current?.length) setLoadError(true) })
   }
 
-  return { cards, status, setStatus, seoAsOf, generation, save, upsert, remove, reload, loadError }
+  return { cards, status, setStatus, seoAsOf, generation, save, upsert, patch, remove, reload, loadError }
 }

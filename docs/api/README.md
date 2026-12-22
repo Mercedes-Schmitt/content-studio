@@ -16,10 +16,13 @@ create and develop them. Content Studio stays the single source of truth: the AP
 | GET | `/content-ideas/{id}` | One idea in full; `{id}` is the internal id or the reference (`IDEA-012`) |
 | POST | `/content-ideas` | Create one idea, or up to 20 with `{ "ideas": [...] }` (preview, then commit) |
 | PATCH | `/content-ideas/{id}` | Change some fields, or append hooks, notes or shots (preview, then commit) |
+| GET | `/content-ideas/{id}/analytics` | Performance snapshots per platform, latest first, and whether more can be added |
+| POST | `/content-ideas/{id}/analytics` | Record a new snapshot for one platform (preview, then commit) |
+| PATCH | `/content-ideas/{id}/analytics/{snapshot_id}` | Correct a snapshot (preview, then commit) |
 | GET | `/content-metadata` | Allowed values, limits, your series and the destinations you've used |
 | POST | `/series` | Create a series, or get the existing one with that name (preview, then commit) |
 
-Not supported, on purpose: deleting ideas, renaming or deleting series (do those on the website), publishing to social
+Not supported, on purpose: deleting ideas or analytics snapshots, renaming or deleting series (do those on the website), publishing to social
 media, SEO to-dos and anything else in the studio.
 
 ## Authentication
@@ -112,6 +115,17 @@ Content-Type: application/json
 - Blog posts: platform `blog`. They go through the same phases (concept, script, production, scheduled, posted) and take the
   same fields. On an idea only for the blog, `caption` holds the article draft and `script` the article outline (the
   website shows them as "Article draft" and "Article outline"; `field_labels` in `GET /content-metadata` says so too).
+- Analytics: snapshots of a post's numbers, per platform, kept as history. Only for a platform marked `posted` with a
+  `published_date` (otherwise 409 `analytics_not_allowed`, with the reason). Send `captured_at` (when the numbers were
+  read; for a screenshot, when it was taken) as studio time `2026-12-20T14:30` or a timestamp with `Z`/offset; it can't
+  be before the published date or in the future. `created_at` is when it was entered. Every metric is optional and a
+  metric left out is unknown (`null`), never zero. `calculated` has engagement, save, share and follower rates (per
+  view) and average % watched, each with its formula and denominator, or `null` with the reason. The same capture time
+  twice, or the same numbers twice on one day, is 409 `duplicate_snapshot`; committing a snapshot needs an
+  `Idempotency-Key`, and a retry returns the first result. Snapshots are cumulative readings: compare them over time,
+  never add them up. Recording analytics never changes the idea's other fields and doesn't need `expected_version`.
+- Publishing changes that would leave analytics invalid (unposting a platform, a published date after its earliest
+  snapshot, removing the platform) are refused with 409 `analytics_conflict`. Delete the snapshots on the website first.
 - Incremental sync: `GET /content-ideas?updated_since=2026-12-20T10:00:00Z&sort=updated&order=asc`.
 
 ## Duplicates and retries

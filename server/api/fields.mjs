@@ -3,6 +3,7 @@
 // limit comes from shared/plannerFields.mjs, the same source the website and its save check use.
 import { EFFORTS, FOOTAGE, LIMITS, PHASES, PILLARS, PLATFORMS, PRIORITIES, TYPES, ids, writingLabels } from '../../shared/plannerFields.mjs'
 import { shotProgress } from '../../shared/ideaBank.mjs'
+import { METRICS, SOURCES, snapshotCount } from '../../shared/analytics.mjs'
 import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, URL_MAX, ideaPublicationStatus, isUrl, publicationsOf } from '../../shared/publishing.mjs'
 
 // group: where the field sits in a full idea. creative: holds writing that a replace would lose. append: can be
@@ -221,7 +222,11 @@ export function detail(row, seriesNames, fields = null) {
       if (fields && !fields.includes(field.name)) continue
       const value = card[field.key]
       if (field.name === 'series_id') part.series = card.seriesId ? { id: card.seriesId, name: seriesNames[card.seriesId] || null } : null
-      else if (field.name === 'publications') { part.publications = publicationsOut(card); part.publication_status = ideaPublicationStatus(card) } else part[field.name] = Array.isArray(value) ? value : emptyToNull(value)
+      else if (field.name === 'publications') {
+        // Each with how many performance snapshots it has (GET /api/v1/content-ideas/{id}/analytics has them).
+        part.publications = publicationsOut(card).map((item) => ({ ...item, analytics_snapshots: snapshotCount(card, item.platform) }))
+        part.publication_status = ideaPublicationStatus(card)
+      } else part[field.name] = Array.isArray(value) ? value : emptyToNull(value)
       if (field.name === 'shot_list') part.shot_list_progress = shotProgress(card.shots)
     }
     if (Object.keys(part).length) out[group] = part
@@ -242,6 +247,8 @@ export function metadataValues() {
     estimated_efforts: list(EFFORTS),
     publication_statuses: list(PUBLICATION_STATUSES),
     idea_publication_statuses: list(IDEA_PUBLICATION_STATUSES),
+    analytics_metrics: METRICS.map((metric) => ({ id: metric.api, label: metric.label, unit: metric.unit })),
+    analytics_sources: list(SOURCES),
     // Platforms whose caption and script the website shows under other names (blog: article draft and outline).
     field_labels: writingLabels(),
     limits: Object.fromEntries(IDEA_FIELDS.filter((field) => field.max).map((field) => [field.name, field.maxItems ? { max_items: field.maxItems, max_length: field.max } : { max_length: field.max }])),

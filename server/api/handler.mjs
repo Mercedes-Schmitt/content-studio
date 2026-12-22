@@ -8,6 +8,8 @@ import { localToday } from '../../shared/dates.mjs'
 import { ApiError, IDEA_FIELDS, detail, dupKey, metadataValues, summary } from './fields.mjs'
 import { findIdea, ideasOf, listIdeas, parseListQuery, planCreate, planSeries, planUpdate, seriesOfRows, toRows } from './ideas.mjs'
 import { modeOf, operationOf, sha256, signPreview, verifyCommit } from './preview.mjs'
+import { findSnapshot, parseAnalyticsQuery, planAnalyticsCreate, planAnalyticsUpdate, platformAnalyticsOut, snapshotOut } from './analytics.mjs'
+import { snapshotCount } from '../../shared/analytics.mjs'
 
 export const MAX_BODY = 256 * 1024
 const BEARER = /^Bearer\s+(csk_[A-Za-z0-9_-]{20,100})$/
@@ -116,10 +118,24 @@ export async function handleApi(request, env = {}, deps = {}) {
       return reply(200, { ...metadataValues(), series: seriesOfRows(rows), destinations: destinationsOf(ideasOf(rows).map((row) => row.card)) })
     }
 
+    // An idea's performance analytics: GET .../analytics, POST .../analytics (a new snapshot), PATCH .../analytics/{id}.
+    const analytics = path.match(/^\/api\/v1\/content-ideas\/([^/]+)\/analytics(?:\/([^/]+))?$/)
+    const timeZone = env.STUDIO_TIMEZONE || 'Asia/Singapore'
+    if (method === 'GET' && analytics && !analytics[2]) {
+      const query = parseAnalyticsQuery(url.searchParams)
+      const rows = await db.read()
+      const row = findIdea(rows, decodeURIComponent(analytics[1]))
+      if (!row) throw new ApiError(404, 'not_found', 'No idea with that id or reference.')
+      const today = localToday(timeZone, new Date(nowMs))
+      const platforms = query.platform ? [query.platform] : row.card.platforms
+      return reply(200, { id: row.card.id, ref: row.ref, version: row.version, timezone: timeZone, platforms: platforms.map((platform) => platformAnalyticsOut(row.card, platform, today)) })
+    }
+
     // ---- Writes: always preview first, then commit with the person's approval ----
     const writes = (method === 'POST' && (path === '/api/v1/content-ideas' || path === '/api/v1/series')) || (method === 'PATCH' && one)
+      || (analytics && ((method === 'POST' && !analytics[2]) || (method === 'PATCH' && analytics[2])))
     if (!writes) {
-      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || one
+      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || one || analytics
       throw new ApiError(known ? 405 : 404, known ? 'method_not_allowed' : 'not_found', known ? 'That method isn’t supported here.' : 'Unknown endpoint.')
     }
     const secret = env.STUDIO_API_PREVIEW_SECRET
@@ -174,6 +190,55 @@ export async function handleApi(request, env = {}, deps = {}) {
       const result = await db.write('create_series', [{ op: 'series', card: plan.card, fields: ['name'] }], { key: idemKey, hash: await sha256(operation) })
       const item = result.result[0]
       return reply(item.existing || result.replayed ? 200 : 201, { mode: 'commit', series: { id: item.id, name: plan.card.title }, ...(item.existing && { existing: true }), ...(result.replayed && { replayed: true }) })
+    }
+
+    // Recording analytics: a new snapshot, or a correction to one. Never touches the idea's other fields, and doesn't
+    // need the idea's version: the snapshot is checked against the idea as it is when it's committed.
+    if (analytics) {
+      const row = findIdea(rows, decodeURIComponent(analytics[1]))
+      if (!row) throw new ApiError(404, 'not_found', 'No idea with that id or reference.')
+      const opts = { now: nowMs, timeZone }
+      if (method === 'POST') {
+        const operation = operationOf('POST', `content-ideas/${row.card.id}/analytics`, body)
+        if (mode === 'preview') {
+          const plan = planAnalyticsCreate(body, row, rows, { ...opts, snapshotId: 'preview' })
+          const preview = await signPreview(secret, { credentialId: who.credential_id, operation, now: nowMs })
+          return reply(200, {
+            mode: 'preview', preview_token: preview.token, expires_at: preview.expiresAt, id: row.card.id, ref: row.ref, platform: plan.platform,
+            proposed: { ...snapshotOut(plan.card, plan.platform, plan.snapshot), id: null, created_at: null, updated_at: null },
+            existing_snapshots: snapshotCount(row.card, plan.platform),
+            next_step: 'Show this to the person. If they approve, send the same request with "mode": "commit", this preview_token, "user_approved": true and an Idempotency-Key header.',
+          })
+        }
+        if (!idemKey) throw new ApiError(400, 'idempotency_key_required', 'Send an Idempotency-Key header when committing a snapshot, so a retry can’t record it twice.')
+        await verifyCommit(secret, body, { credentialId: who.credential_id, operation, now: nowMs })
+        // The snapshot's id comes from the Idempotency-Key, so a retry finds the snapshot it already made.
+        const snapshotId = `snap_${(await sha256(`${who.credential_id}|${idemKey}`)).slice(0, 22)}`
+        const done = findSnapshot(row.card, snapshotId)
+        if (done) return reply(200, { mode: 'commit', id: row.card.id, ref: row.ref, version: row.version, snapshot: snapshotOut(row.card, done.platform, done.snapshot), replayed: true })
+        const plan = planAnalyticsCreate(body, row, rows, { ...opts, snapshotId })
+        const result = await db.write('record_analytics', [{ op: 'update', card: plan.card, expected_version: row.version, fields: [`analytics.${plan.platform}`] }], { key: idemKey, hash: await sha256(operation) })
+        const item = result.result[0]
+        return reply(result.replayed ? 200 : 201, { mode: 'commit', id: item.id, ref: item.ref, version: item.version, snapshot: snapshotOut(plan.card, plan.platform, plan.snapshot), ...(result.replayed && { replayed: true }) })
+      }
+      const snapshotId = decodeURIComponent(analytics[2])
+      const operation = operationOf('PATCH', `content-ideas/${row.card.id}/analytics/${snapshotId}`, body)
+      if (mode === 'preview') {
+        const plan = planAnalyticsUpdate(body, row, rows, snapshotId, opts)
+        if (!plan.changes.length) return reply(200, { mode: 'preview', id: row.card.id, ref: row.ref, snapshot_id: snapshotId, changes: [], message: 'Nothing would change.' })
+        const preview = await signPreview(secret, { credentialId: who.credential_id, operation, now: nowMs })
+        return reply(200, {
+          mode: 'preview', preview_token: preview.token, expires_at: preview.expiresAt, id: row.card.id, ref: row.ref, platform: plan.platform, snapshot_id: snapshotId,
+          changes: plan.changes, proposed: snapshotOut(plan.card, plan.platform, plan.snapshot),
+          next_step: 'Show the changes to the person. If they approve, send the same request with "mode": "commit", this preview_token and "user_approved": true.',
+        })
+      }
+      await verifyCommit(secret, body, { credentialId: who.credential_id, operation, now: nowMs })
+      const plan = planAnalyticsUpdate(body, row, rows, snapshotId, opts)
+      if (!plan.changes.length) return reply(200, { mode: 'commit', id: row.card.id, ref: row.ref, version: row.version, snapshot: snapshotOut(row.card, plan.platform, plan.snapshot), changed_fields: [], unchanged: true })
+      const result = await db.write('correct_analytics', [{ op: 'update', card: plan.card, expected_version: row.version, fields: [`analytics.${plan.platform}`] }], idemKey ? { key: idemKey, hash: await sha256(operation) } : null)
+      const item = result.result[0]
+      return reply(200, { mode: 'commit', id: item.id, ref: item.ref, version: item.version, snapshot: snapshotOut(plan.card, plan.platform, plan.snapshot), changed_fields: plan.changes.map((change) => change.field), ...(result.replayed && { replayed: true }) })
     }
 
     // Updating an idea

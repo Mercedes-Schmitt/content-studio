@@ -1,7 +1,7 @@
 import { PHASES, PLATFORMS, PRIORITIES, TYPES, labelOf } from '../../shared/plannerFields.mjs'
 import { EXTRA_DEFAULTS, IDEA_DEFAULTS } from '../../shared/ideaBank.mjs'
 import { PUBLICATION_STATUSES, publicationOf } from '../../shared/publishing.mjs'
-import { localToday } from '../../shared/dates.mjs'
+import { localNow, localToday } from '../../shared/dates.mjs'
 
 export { PHASES, PLATFORMS, PRIORITIES, TYPES, labelOf }
 
@@ -19,6 +19,10 @@ export const today = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+// The date and time now ("YYYY-MM-DDTHH:MM"), in the studio's timezone once known, otherwise this browser's.
+export const nowLocal = () => localNow(studioTimeZone || Intl.DateTimeFormat().resolvedOptions().timeZone)
+export const studioZone = () => studioTimeZone
+
 export const formatDate = (iso, withYear = false) => {
   if (!iso) return ''
   return new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(withYear ? { year: 'numeric' } : {}) })
@@ -27,7 +31,8 @@ export const formatDate = (iso, withYear = false) => {
 export const blankIdea = (fields = {}) => ({ id: newId(), title: '', ...IDEA_DEFAULTS, ideaDate: today(), ...EXTRA_DEFAULTS, ...fields })
 
 // A copy to make a variation: everything carries over (platforms too) except the phase, which goes back to Concept.
-export const duplicateOf = (card) => ({ ...card, id: newId(), ref: '', version: undefined, phase: 'concept', created: '', updated: '' })
+// A copy starts again: not published anywhere and no analytics (those belong to the original's posts).
+export const duplicateOf = (card) => ({ ...card, id: newId(), ref: '', version: undefined, phase: 'concept', publications: {}, analytics: {}, created: '', updated: '' })
 
 /**
  * Every platform an idea is for, as icons (with their names for screen readers), or nothing. With card, each icon

@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 import { movedPlatforms } from '../../shared/ideaBank.mjs'
 import { applyPhase, syncPhase } from '../../shared/publishing.mjs'
+import { analyticsConflicts } from '../../shared/analytics.mjs'
 import { PHASES, PLATFORMS, PlatformIcon, PlatformIcons, PriorityBadge, RANK, TypeTags, formatDate, today } from './bits.jsx'
 
 const LANES = [...PLATFORMS.map((platform) => ({ id: platform.id, label: platform.label })), { id: '', label: 'No platform yet' }]
@@ -9,7 +10,7 @@ const byPriority = (a, b) => RANK[a.priority] - RANK[b.priority] || (a.postDate 
 // Kanban: a column for each phase, a swimlane for each platform. An idea for several platforms shows in each of their
 // lanes (the column counts still count it once). Dragging a card to another cell changes its phase, swaps that
 // platform for the lane it's dropped in, or both.
-export function BoardView({ ideas, onChange, onOpen }) {
+export function BoardView({ ideas, onChange, onRefuse = () => {}, onOpen }) {
   const [dragging, setDragging] = useState(null) // { id, lane }
   const [over, setOver] = useState('')
   const lanes = LANES.filter((lane) => lane.id || ideas.some((card) => !card.platforms.length)) // hide "No platform yet" when empty
@@ -22,7 +23,13 @@ export function BoardView({ ideas, onChange, onOpen }) {
     if (card) {
       const platforms = movedPlatforms(card.platforms, from, lane)
       // A new platform starts not posted; dropping in the Posted column marks every platform posted (publishing.mjs).
-      if (card.phase !== phase || platforms !== card.platforms) onChange(applyPhase(syncPhase({ ...card, platforms }), phase, today()))
+      // A move that would leave its analytics invalid (out of Posted, or off a platform with analytics) is refused.
+      if (card.phase !== phase || platforms !== card.platforms) {
+        const next = applyPhase(syncPhase({ ...card, platforms }), phase, today())
+        const conflict = analyticsConflicts(next)[0]
+        if (conflict) onRefuse(`“${card.title}” wasn’t moved: ${conflict.message}`)
+        else onChange(next)
+      }
     }
     setDragging(null); setOver('')
   }

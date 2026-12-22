@@ -35,7 +35,7 @@ function filtersFromRoute(route) {
 
 // route: '' for the planner, 'new' for a new idea, 'idea/<id>' for one idea's page.
 export function PlannerPage({ route = '' }) {
-  const { cards, status, generation, save, upsert, remove } = usePlanner()
+  const { cards, status, setStatus, generation, save, upsert, patch, remove } = usePlanner()
   const [pasting, setPasting] = useState(false)
   const [priorityFilter, setPriorityFilter] = useState('all')
   const [view, setViewState] = useState(savedView)
@@ -110,6 +110,8 @@ export function PlannerPage({ route = '' }) {
             upsert(isFirstSave && !Number.isFinite(next.rank) ? { ...next, rank: bottomRank(allContent) } : next) // new ideas join the bottom
             if (route === 'new') window.location.replace(`#planner/idea/${next.id}`)
           }}
+          // Analytics save on their own, onto the idea as it's stored (not the page's unsaved changes).
+          onSaveAnalytics={(analytics) => patch(card.id, { analytics })}
           onDuplicate={duplicate}
           onDelete={(next) => { remove(next); backToList() }}
           onBack={backToList}
@@ -148,7 +150,7 @@ export function PlannerPage({ route = '' }) {
         <div className="planner-view">
           {shownView === 'table' && <IdeaBank key={route} initialFilters={routeFilters} cards={cards} ideas={allContent} priority={priorityFilter} setPriority={setPriorityFilter} onOpen={(card) => openIdea(card.id)} onDuplicate={duplicate} onMove={moveTo} onMoveEdge={moveEdge} />}
           {shownView === 'calendar' && <CalendarView ideas={content} onChange={upsert} onOpen={(card) => openIdea(card.id)} />}
-          {shownView === 'board' && <BoardView ideas={content} onChange={upsert} onOpen={(card) => openIdea(card.id)} />}
+          {shownView === 'board' && <BoardView ideas={content} onChange={upsert} onRefuse={setStatus} onOpen={(card) => openIdea(card.id)} />}
         </div>
       )}
 
