@@ -2,12 +2,13 @@
 
 Planned work that isn't scheduled into a release yet. Newest decisions first.
 
-## Next: Analytics V1
+## Analytics V1
 
-- Record actual, platform-specific publication dates.
-- Replace the dashboard's temporary publication-date logic (`publishedDate` in `shared/dashboard.mjs`, which uses
-  the target post date for Posted ideas) with those dates. This affects the posting rhythm and the content
-  balance's "Last 30 days" view.
+- Done (December 2026): each platform has its own publication status, published date and link
+  (`shared/publishing.mjs`), and the dashboard's posting rhythm and content balance use those dates instead of target
+  post dates. Dates carried over for old single-platform posts are marked unverified until confirmed.
+- Still to do: performance analytics are out of scope until designed (views, saves, follower data, platform
+  integrations).
 
 ## Technical improvements
 

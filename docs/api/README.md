@@ -97,6 +97,18 @@ Content-Type: application/json
   `GET /content-ideas?platform=blog` finds every idea that's for the blog, whatever else it's for.
 - The older single `"platform": "tiktok"` is still accepted (deprecated): on a create it means `"platforms":
   ["tiktok"]`, on an update it adds that platform. It never removes one. Reads only return `platforms`.
+- Publishing per platform: each platform an idea is for has its own `status` (`not-posted`, `scheduled`, `posted`),
+  `published_date` and optional `url`, under `publishing.publications`. Update only what changed, one platform at a
+  time: `"publications": [{ "platform": "tiktok", "status": "posted", "published_date": "2026-12-20" }]`. Platforms
+  not listed are left alone, and so are fields left out. `posted` with no date uses today; dates can't be in the
+  future. `publishing.publication_status` shows the idea as a whole: `posted`, `partially-posted`, `scheduled` or
+  `not-posted` (filter with `?publication_status=`). Each platform is its own change in the preview
+  (`publications.tiktok`), so it can be excluded on its own.
+- The `posted` phase follows the platforms: it's set when every platform is posted and cleared when one isn't. Sending
+  `"phase": "posted"` (as older integrations do) marks every platform posted, today unless it already has a date.
+- `date_verified: false` marks a published date carried over from the target post date when per-platform publishing
+  was introduced (single-platform Posted ideas only). Send the date again to confirm it. Ideas that were Posted on
+  several platforms were not given dates.
 - Blog posts: platform `blog`. They go through the same phases (concept, script, production, scheduled, posted) and take the
   same fields. On an idea only for the blog, `caption` holds the article draft and `script` the article outline (the
   website shows them as "Article draft" and "Article outline"; `field_labels` in `GET /content-metadata` says so too).

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { mayLeave } from './leaveGuard.js'
+import { setStudioTimeZone } from './planner/bits.jsx'
 import { DashboardPage } from './pages/DashboardPage.jsx'
 import { AnalyticsPage } from './pages/AnalyticsPage.jsx'
 import { PlannerPage } from './pages/PlannerPage.jsx'
@@ -40,7 +41,7 @@ export function App({ onSignOut }) {
   const toggleCollapsed = () => setCollapsedState((value) => { try { localStorage.setItem(COLLAPSE_KEY, value ? '0' : '1') } catch { /* fine without */ } return !value })
 
   useEffect(() => {
-    fetch('/api/me').then((response) => response.json()).then(setMe).catch(() => setMe({ name: 'there' }))
+    fetch('/api/me').then((response) => response.json()).then((body) => { setStudioTimeZone(body.timezone); setMe(body) }).catch(() => setMe({ name: 'there' }))
     // Each history entry is numbered, so a cancelled move can be undone in the right direction (a link or the
     // browser's forward button is undone with back, the browser's back button with forward) without leaving extra
     // entries behind.

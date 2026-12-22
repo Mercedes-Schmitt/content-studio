@@ -41,7 +41,8 @@ test('dashboard on a laptop: summary, two columns, every panel, and no errors', 
   const { page, errors } = await open(LAPTOP)
   await waitForDashboard(page)
   assert.deepEqual(await texts(page, '.dash-metric-label'), ['Published', 'Open ideas', 'Due within 7 days', 'Footage captured'])
-  assert.deepEqual(await texts(page, '.dash-metric-value'), ['2', '4', '2', '1']) // 2 posted, 4 open, 2 due this week, 1 filmed
+  assert.deepEqual(await texts(page, '.dash-metric-value'), ['2 ideas', '4', '2', '1']) // 2 published, 4 open, 2 due this week, 1 filmed
+  assert.match(await page.$eval('.dash-metric-note', (node) => node.textContent), /^2 platform posts/)
   assert.deepEqual(await texts(page, '.dash-panel h2'), ['What to work on next', 'Top of the backlog', 'Series', 'Posting rhythm', 'Production pipeline', 'Content balance'])
   const columns = await page.$$eval('.dash-column', (nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().left)))
   assert.equal(columns.length, 2)
@@ -84,12 +85,12 @@ test('content balance: the three views switch with the mouse and the keyboard, a
   const { page } = await open(LAPTOP)
   await waitForDashboard(page)
   const total = () => page.$eval('.dash-balance-total', (node) => node.textContent)
-  assert.match(await total(), /^1 posted idea/) // last 30 days: only the recent reel
+  assert.match(await total(), /^1 published idea/) // last 30 days: only the recent reel (its date carried over)
   await page.click('.dash-switch button:nth-child(2)')
-  assert.match(await total(), /^2 posted ideas/)
+  assert.match(await total(), /^2 published ideas/)
   await page.focus('.dash-switch button:nth-child(3)')
   await page.keyboard.press('Enter')
-  assert.match(await total(), /^4 unpublished ideas/)
+  assert.match(await total(), /^4 ideas not published yet/)
   assert.equal(await page.$eval('.dash-switch button:nth-child(3)', (node) => node.getAttribute('aria-pressed')), 'true')
   const bars = await texts(page, '.dash-bar-label')
   assert.deepEqual(bars, ['Educational', 'Inspirational', 'Storytelling', 'Humor', 'Practical travel', 'Lifestyle', 'Unclassified'])
@@ -155,6 +156,53 @@ test('Idea Bank, Calendar and Board still work', async () => {
   assert.ok((await texts(page, '.swim-col')).some((text) => text.startsWith('Posted')))
   await page.goto(`${studio.url}/#planner/calendar`, { waitUntil: 'networkidle0' })
   await page.waitForSelector('.calendar-grid')
+  assert.deepEqual(errors, [])
+  await page.close()
+})
+
+test('publishing per platform on the idea page: posted today by default, partly posted, then posted; the tiles and dashboard follow', async () => {
+  const { page, errors } = await open(PHONE, '#planner/idea/overdue') // TikTok + Instagram Reel, not posted yet
+  await page.waitForSelector('.pub-list')
+  const legend = () => page.$eval('.pub-list legend .pub-status', (node) => node.textContent)
+  assert.equal(await legend(), 'Not posted')
+  assert.deepEqual(await texts(page, '.pub-row .pub-name'), ['TikTok', 'Instagram Reel'])
+
+  await page.select('select[aria-label="TikTok status"]', 'posted')
+  const today = await page.evaluate(() => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Singapore', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()))
+  assert.equal(await page.$eval('input[aria-label="TikTok published date"]', (node) => node.value), today)
+  assert.equal(await legend(), 'Partially posted')
+  assert.equal(await page.$eval('input[name="phase"]:checked', (node) => node.value), 'production') // creative phase untouched
+
+  // An older post on Instagram: change its date before saving.
+  await page.select('select[aria-label="Instagram Reel status"]', 'posted')
+  await page.$eval('input[aria-label="Instagram Reel published date"]', (node) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(node, '2026-12-01')
+    node.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  assert.equal(await legend(), 'Posted')
+  assert.equal(await page.$eval('input[name="phase"]:checked', (node) => node.value), 'posted')
+  await page.type('input[aria-label="TikTok link"]', 'https://www.tiktok.com/@me/video/1')
+  assert.ok(await noSidewaysScroll(page))
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Save').click())
+  await page.waitForFunction(() => document.body.textContent.includes('Saved'))
+
+  // Back on the Idea Bank: the tile shows both platforms posted, without growing.
+  await page.goto(`${studio.url}/#planner/ideas`, { waitUntil: 'networkidle0' })
+  await page.waitForSelector('.backlog .idea-card')
+  const label = await page.$$eval('.backlog .idea-card', (cards) => cards.find((card) => card.textContent.includes('Kyoto at 4am')).querySelector('.platform-icons').getAttribute('aria-label'))
+  assert.equal(label, 'TikTok: posted, Instagram Reel: posted')
+
+  // Reload: everything was saved.
+  await page.goto(`${studio.url}/#planner/idea/overdue`, { waitUntil: 'networkidle0' })
+  await page.waitForSelector('.pub-list')
+  assert.deepEqual(await page.$$eval('.pub-row input[type="date"]', (inputs) => inputs.map((input) => input.value)), [today, '2026-12-01'])
+  assert.equal(await page.$eval('input[aria-label="TikTok link"]', (node) => node.value), 'https://www.tiktok.com/@me/video/1')
+
+  // The dashboard counts it as one more published idea and two more platform posts.
+  await page.goto(`${studio.url}/#home`, { waitUntil: 'networkidle0' })
+  await waitForDashboard(page)
+  assert.equal(await page.$eval('.dash-metric-value', (node) => node.textContent), '3 ideas')
+  assert.match(await page.$eval('.dash-metric-note', (node) => node.textContent), /^4 platform posts/)
   assert.deepEqual(errors, [])
   await page.close()
 })

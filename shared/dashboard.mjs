@@ -1,19 +1,24 @@
 // Everything the dashboard shows, worked out from the planner's cards. Plain functions with no page code, so every
 // number can be tested. Nothing here changes a card: recommendations are only shown.
 //
-// Words used below:
-// - posted: an idea in the Posted phase. unpublished: every other content idea (Scheduled included).
-// - published date: when a posted idea went out. Ideas don't record that yet, so its target post date stands in for
-//   it. A posted idea with no date at all is left out of anything that looks at dates (and counted as "undated").
-//   Temporary: Analytics V1 will record real, platform-specific publication dates (see docs/BACKLOG.md).
+// Words used below (the rules are in publishing.mjs):
+// - posted: posted on every platform it's for. Open: everything else, including partially posted ideas, which
+//   still have platforms to go.
+// - published: out on at least one platform. A "platform publication" is one platform an idea was posted on, so an
+//   idea posted on TikTok and Instagram is 1 published idea and 2 platform publications.
+// - published date: the date recorded for each platform. Target post dates are only for planning. A publication
+//   with no date is left out of anything that looks at dates (and counted as "undated"); dates carried over from
+//   target post dates are flagged as unverified until confirmed.
 import { PHASES, PILLARS, PLATFORMS, labelOf, writingLabel } from './plannerFields.mjs'
 import { rankNumbers, rankOrder, seriesOf } from './ideaBank.mjs'
 import { LIST_LENGTHS, PERIODS, POSTING_GOALS } from './dashboardSettings.mjs'
 import { addDays, inDays } from './dates.mjs'
+import { ideaPublicationStatus, isFullyPosted, isPublished, postedOn, publicationsOf } from './publishing.mjs'
 
 const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 }
-export const isPosted = (card) => card.phase === 'posted'
-export const publishedDate = (card) => card.postDate || ''
+export const isPosted = isFullyPosted
+/** The dates an idea was published (one per posted platform that has a date). */
+const publishedDates = (card) => postedOn(card).map((item) => item.date).filter(Boolean)
 const platformsOf = (card) => card.platforms || []
 
 // ---- What to do next -----------------------------------------------------------------------------------------
@@ -38,6 +43,10 @@ export function needsScript(card) {
  * step asks for it rather than calling the idea ready.
  */
 export function nextStep(card) {
+  if (ideaPublicationStatus(card) === 'partially-posted') {
+    const left = publicationsOf(card).filter((item) => item.status !== 'posted').map((item) => labelOf(PLATFORMS, item.platform))
+    return { id: 'post-rest', label: `Post on ${left.join(', ')}`, why: 'Posted on some platforms, not all yet.' }
+  }
   if (card.phase === 'scheduled') return { id: 'scheduled', label: 'Scheduled', why: 'Booked to post.' }
   if (card.phase === 'posted') return { id: 'posted', label: 'Posted', why: 'Already out.' }
   const scriptName = writingLabel(platformsOf(card), 'script').toLowerCase()
@@ -59,15 +68,18 @@ export function nextStep(card) {
 // ---- The parts of the dashboard ----------------------------------------------------------------------------
 
 function summaryCards(ideas, { today }) {
-  const posted = ideas.filter(isPosted)
+  const published = ideas.filter(isPublished)
   const open = ideas.filter((card) => !isPosted(card))
   const dueTo = addDays(today, PERIODS.due - 1)
   const due = open.filter((card) => inDays(card.postDate, today, dueTo))
+  const posts = published.flatMap(postedOn)
   return {
     published: {
-      total: posted.length, // each idea once, however many platforms it's for
-      byPlatform: PLATFORMS.map((p) => ({ id: p.id, label: p.label, count: posted.filter((card) => platformsOf(card).includes(p.id)).length })).filter((row) => row.count),
-      noPlatform: posted.filter((card) => !platformsOf(card).length).length,
+      ideas: published.length, // each idea once, however many platforms it's on
+      posts: posts.length, // platform publications
+      partial: published.filter((card) => ideaPublicationStatus(card) === 'partially-posted').length,
+      byPlatform: PLATFORMS.map((p) => ({ id: p.id, label: p.label, count: posts.filter((item) => item.platform === p.id).length })).filter((row) => row.count),
+      noPlatform: published.filter((card) => !platformsOf(card).length).length,
     },
     open: { total: open.length, high: open.filter((card) => card.priority === 'high').length },
     due: { total: due.length, scheduled: due.filter((card) => card.phase === 'scheduled').length, days: PERIODS.due },
@@ -103,23 +115,28 @@ export function pillarSpread(cards) {
   }
 }
 
+// Each idea counts once: "recent" includes an idea if any of its platforms was published in the period.
 function balance(ideas, { today }) {
-  const posted = ideas.filter(isPosted)
+  const published = ideas.filter(isPublished)
   const from = addDays(today, -(PERIODS.balance - 1))
   return {
-    recent: { ...pillarSpread(posted.filter((card) => inDays(publishedDate(card), from, today))), undated: posted.filter((card) => !publishedDate(card)).length, days: PERIODS.balance },
-    all: pillarSpread(posted),
-    backlog: pillarSpread(ideas.filter((card) => !isPosted(card))),
+    recent: {
+      ...pillarSpread(published.filter((card) => publishedDates(card).some((date) => inDays(date, from, today)))),
+      undated: published.filter((card) => !publishedDates(card).length).length,
+      days: PERIODS.balance,
+    },
+    all: pillarSpread(published),
+    backlog: pillarSpread(ideas.filter((card) => !isPublished(card))), // not out anywhere yet
   }
 }
 
-/** Progress toward each weekly posting goal: Posted ideas for that platform with a published date in the period. */
+/** Progress toward each weekly posting goal: posts on that platform with a published date in the period. */
 function rhythm(ideas, { today, goals }) {
   const from = addDays(today, -(PERIODS.rhythm - 1))
-  const posted = ideas.filter((card) => isPosted(card) && inDays(publishedDate(card), from, today))
+  const posts = ideas.flatMap(postedOn).filter((item) => inDays(item.date, from, today))
   return goals.map((goal) => {
-    const count = posted.filter((card) => platformsOf(card).includes(goal.platform)).length
-    return { ...goal, count, reached: count >= goal.min, over: count > goal.max, days: PERIODS.rhythm }
+    const mine = posts.filter((item) => item.platform === goal.platform)
+    return { ...goal, count: mine.length, unverified: mine.filter((item) => !item.verified).length, reached: mine.length >= goal.min, over: mine.length > goal.max, days: PERIODS.rhythm }
   })
 }
 
@@ -130,14 +147,16 @@ function backlogTop(ideas, { ranks }) {
 function seriesHealth(cards, ideas) {
   return seriesOf(cards).map((series) => {
     const inSeries = ideas.filter((card) => card.seriesId === series.id)
-    return { id: series.id, name: series.title, posted: inSeries.filter(isPosted).length, open: inSeries.filter((card) => !isPosted(card)).length }
+    return { id: series.id, name: series.title, posted: inSeries.filter(isPosted).length, partial: inSeries.filter((card) => ideaPublicationStatus(card) === 'partially-posted').length, open: inSeries.filter((card) => !isPosted(card)).length }
   })
 }
 
 const PIPELINE_PHASES = ['concept', 'script', 'production', 'scheduled']
 function pipeline(ideas) {
   const open = ideas.filter((card) => !isPosted(card))
-  return PIPELINE_PHASES.map((id) => ({ id, label: labelOf(PHASES, id), count: open.filter((card) => card.phase === id).length }))
+  // An open idea is never in the Posted phase (it follows the platforms), but count one there as Scheduled to be safe.
+  const phaseOf = (card) => (card.phase === 'posted' ? 'scheduled' : card.phase)
+  return PIPELINE_PHASES.map((id) => ({ id, label: labelOf(PHASES, id), count: open.filter((card) => phaseOf(card) === id).length }))
 }
 
 /**

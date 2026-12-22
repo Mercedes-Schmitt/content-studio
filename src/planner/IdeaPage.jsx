@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { EFFORTS, FOOTAGE, LIMITS, PILLARS, writingLabel } from '../../shared/plannerFields.mjs'
+import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, applyPhase, confirmDate, ideaPublicationStatus, isUrl, publicationOf, publicationsOf, setPublication, syncPhase } from '../../shared/publishing.mjs'
 import { EXTRA_DEFAULTS, destinationsOf, finishedIdea, hasUnsavedChanges, shotProgress } from '../../shared/ideaBank.mjs'
 import { setLeaveGuard } from '../leaveGuard.js'
-import { PHASES, PLATFORMS, PRIORITIES, TYPES, PlatformIcon, labelOf } from './bits.jsx'
+import { PHASES, PLATFORMS, PRIORITIES, TYPES, PlatformIcon, labelOf, today } from './bits.jsx'
 import { CopyButton, MoreMenu, ShotList } from './controls.jsx'
 import { SeriesPicker } from './SeriesPicker.jsx'
 
@@ -12,7 +13,7 @@ const SECTIONS_KEY = 'studio-idea-sections'
 const DEFAULT_OPEN = { concept: true, creative: false, production: false, publishing: true }
 const savedSections = () => { try { return { ...DEFAULT_OPEN, ...JSON.parse(localStorage.getItem(SECTIONS_KEY) || '{}') } } catch { return DEFAULT_OPEN } }
 
-const draftOf = (card) => ({ ...EXTRA_DEFAULTS, ...card, hooks: card.hooks?.length ? card.hooks : [''], shots: card.shots || [], types: card.types || [], platforms: card.platforms || [] })
+const draftOf = (card) => ({ ...EXTRA_DEFAULTS, ...card, hooks: card.hooks?.length ? card.hooks : [''], shots: card.shots || [], types: card.types || [], platforms: card.platforms || [], publications: card.publications || {} })
 
 /**
  * One idea on its own page, for a new idea and for viewing or changing an existing one. Sections fold away; the title,
@@ -50,7 +51,14 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
   const change = (fields) => { setDraft((current) => ({ ...current, ...fields })); setNote(''); setProblem('') }
   const set = (field) => (event) => change({ [field]: event.target.value })
   // Kept in the same order as the list, so the same choices always save the same way.
-  const togglePlatform = (id) => change({ platforms: PLATFORMS.map((p) => p.id).filter((p) => (p === id ? !draft.platforms.includes(id) : draft.platforms.includes(p))) })
+  // A new platform starts not posted, so a posted idea becomes partially posted (the Posted phase follows).
+  const togglePlatform = (id) => {
+    const platforms = PLATFORMS.map((p) => p.id).filter((p) => (p === id ? !draft.platforms.includes(id) : draft.platforms.includes(p)))
+    change({ platforms, phase: syncPhase({ ...draft, platforms }).phase })
+  }
+  // Publication details per platform, and the phase, follow the rules in shared/publishing.mjs.
+  const changePublication = (platform, fields) => { const next = setPublication(draft, platform, fields, today()); change({ publications: next.publications, phase: next.phase }) }
+  const changePhase = (phase) => { const next = applyPhase(draft, phase, today()); change({ publications: next.publications, phase: next.phase }) }
   const toggleType = (type) => change({ types: draft.types.includes(type) ? draft.types.filter((t) => t !== type) : [...draft.types, type] })
   // Editing the preferred hook keeps it preferred; removing it clears the choice.
   const setHook = (index, value) => setDraft((current) => {
@@ -66,6 +74,8 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
   function save() {
     const finished = finishedIdea(draft)
     if (!finished.title) { setProblem('Give the idea a title first.'); setOpen('concept', true); setTimeout(() => titleRef.current?.focus()); return null }
+    const badLink = publicationsOf(finished).find((item) => item.url && !isUrl(item.url))
+    if (badLink) { setProblem(`The ${labelOf(PLATFORMS, badLink.platform)} link needs to be a full web address starting with https://`); setOpen('publishing', true); return null }
     onSave(finished)
     dirtyRef.current = false
     setSaved(draftOf(finished))
@@ -89,6 +99,7 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
 
   const hooks = draft.hooks.map((hook) => hook.trim()).filter(Boolean)
   // An idea only for the blog keeps its article draft and outline in caption and script, so they're labelled that way.
+  const pubStatus = ideaPublicationStatus(draft)
   const captionLabel = writingLabel(draft.platforms, 'caption')
   const scriptLabel = writingLabel(draft.platforms, 'script')
   const blog = captionLabel !== 'Caption' // only for the blog: the caption box holds a whole article
@@ -194,7 +205,7 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
         <label>Notes<textarea value={draft.notes} onChange={set('notes')} rows={3} maxLength={5000} /></label>
       </Section>
 
-      <Section id="publishing" title="Publishing" open={open.publishing} onToggle={setOpen} summary={[draft.platforms.map((id) => labelOf(PLATFORMS, id)).join(', '), draft.postDate && `posts ${draft.postDate}`].filter(Boolean).join(' · ')}>
+      <Section id="publishing" title="Publishing" open={open.publishing} onToggle={setOpen} summary={[draft.platforms.map((id) => labelOf(PLATFORMS, id)).join(', '), draft.platforms.length > 0 && labelOf(IDEA_PUBLICATION_STATUSES, pubStatus).toLowerCase(), draft.postDate && `target ${draft.postDate}`].filter(Boolean).join(' · ')}>
         <fieldset className="pill-pick">
           <legend>Platforms (pick any, or none yet)</legend>
           {PLATFORMS.map((platform) => (
@@ -205,11 +216,44 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onDuplicate, onDele
             </label>
           ))}
         </fieldset>
+        {draft.platforms.length > 0 && (
+          <fieldset className="pub-list">
+            <legend>Where it’s published <span className={`pub-status pub-status-${pubStatus}`}>{labelOf(IDEA_PUBLICATION_STATUSES, pubStatus)}</span></legend>
+            {publicationsOf(draft).map((item) => {
+              const name = labelOf(PLATFORMS, item.platform)
+              return (
+                <div key={item.platform} className="pub-row">
+                  <span className="pub-name"><PlatformIcon id={item.platform} size={16} />{name}</span>
+                  <label>Status
+                    <select value={item.status} onChange={(event) => changePublication(item.platform, { status: event.target.value })} aria-label={`${name} status`}>
+                      {PUBLICATION_STATUSES.map((status) => <option key={status.id} value={status.id}>{status.label}</option>)}
+                    </select>
+                  </label>
+                  {item.status === 'posted' && (
+                    <label>Published on
+                      <input type="date" value={item.date} max={today()} onChange={(event) => changePublication(item.platform, { date: event.target.value })} aria-label={`${name} published date`} />
+                    </label>
+                  )}
+                  <label className="pub-url">Link to the post (optional)
+                    <input type="url" inputMode="url" value={item.url} placeholder="https://" maxLength={500} onChange={(event) => setDraft((current) => ({ ...current, publications: { ...current.publications, [item.platform]: { ...publicationOf(current, item.platform), url: event.target.value.trim() } } }))} aria-label={`${name} link`} />
+                  </label>
+                  {item.status === 'posted' && item.date && !item.verified && (
+                    <p className="pub-unverified">
+                      This date was carried over from the target post date. Is it right?
+                      <button type="button" className="link-button strong" onClick={() => change({ publications: confirmDate(draft, item.platform).publications })}>Yes, confirm</button>
+                    </p>
+                  )}
+                  {item.status === 'posted' && !item.date && <p className="pub-unverified">No published date yet. Add it so reports count this post.</p>}
+                </div>
+              )
+            })}
+          </fieldset>
+        )}
         <fieldset className="pill-pick">
-          <legend>Phase</legend>
+          <legend>Phase{draft.platforms.length > 0 && <span className="legend-note">Posted is set from the platforms above</span>}</legend>
           {PHASES.map((phase) => (
             <label key={phase.id} className={draft.phase === phase.id ? 'chosen' : ''}>
-              <input type="radio" name="phase" value={phase.id} checked={draft.phase === phase.id} onChange={set('phase')} />{phase.label}
+              <input type="radio" name="phase" value={phase.id} checked={draft.phase === phase.id} onChange={() => changePhase(phase.id)} />{phase.label}
             </label>
           ))}
         </fieldset>
