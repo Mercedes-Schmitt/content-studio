@@ -395,7 +395,8 @@
                             "ugc",
                             "effortless",
                             "trial-reel",
-                            "sponsored"
+                            "sponsored",
+                            "article"
                           ]
                         },
                         "uniqueItems": true
@@ -681,7 +682,8 @@
                                   "ugc",
                                   "effortless",
                                   "trial-reel",
-                                  "sponsored"
+                                  "sponsored",
+                                  "article"
                                 ]
                               },
                               "uniqueItems": true
@@ -1177,7 +1179,8 @@
                             "ugc",
                             "effortless",
                             "trial-reel",
-                            "sponsored"
+                            "sponsored",
+                            "article"
                           ]
                         },
                         "uniqueItems": true
@@ -2503,7 +2506,8 @@
                 "ugc",
                 "effortless",
                 "trial-reel",
-                "sponsored"
+                "sponsored",
+                "article"
               ]
             },
             "uniqueItems": true
@@ -2775,7 +2779,8 @@
                     "ugc",
                     "effortless",
                     "trial-reel",
-                    "sponsored"
+                    "sponsored",
+                    "article"
                   ]
                 },
                 "uniqueItems": true
@@ -3137,7 +3142,8 @@
                           "ugc",
                           "effortless",
                           "trial-reel",
-                          "sponsored"
+                          "sponsored",
+                          "article"
                         ]
                       },
                       "uniqueItems": true

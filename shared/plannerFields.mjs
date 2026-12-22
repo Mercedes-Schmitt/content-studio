@@ -38,6 +38,7 @@ export const TYPES = [
   { id: 'effortless', label: 'Effortless edit' },
   { id: 'trial-reel', label: 'Trial reel' },
   { id: 'sponsored', label: 'Sponsored content' },
+  { id: 'article', label: 'Written article' },
 ]
 
 // An idea can be for any number of platforms (stored as card.platforms, in this order). It still has one phase, post

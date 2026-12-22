@@ -23,8 +23,9 @@ const platformsOf = (card) => card.platforms || []
 
 // ---- What to do next -----------------------------------------------------------------------------------------
 
-// A blog post is written, so it has no footage to film.
+// A blog post is written, so it has no footage to film. Neither has an idea whose only content type is a written article.
 const isBlogOnly = (card) => platformsOf(card).length === 1 && platformsOf(card)[0] === 'blog'
+const isWrittenOnly = (card) => isBlogOnly(card) || ((card.types || []).length > 0 && card.types.every((type) => type === 'article'))
 const blank = (text) => !String(text || '').trim()
 
 // Content types that need no script: a photo carousel, a music-only edit, an effortless edit. Any other type (voice
@@ -52,7 +53,7 @@ export function nextStep(card) {
   const scriptName = writingLabel(platformsOf(card), 'script').toLowerCase()
   if (needsScript(card) && blank(card.script)) return { id: 'develop', label: 'Develop', why: `No ${scriptName} yet.` }
   if ((card.types || []).includes('music-edit') && blank(card.music)) return { id: 'develop', label: 'Develop', why: 'No music picked yet.' }
-  if (!isBlogOnly(card)) {
+  if (!isWrittenOnly(card)) {
     if (card.footage === 'not-filmed') return { id: 'film', label: 'Film', why: 'Footage not filmed.' }
     if (card.footage === 'partial') return { id: 'complete-filming', label: 'Complete filming', why: 'Partly filmed.' }
     if (!card.footage) return { id: 'check-footage', label: 'Check footage', why: 'Footage status not set.' }
@@ -130,13 +131,35 @@ function balance(ideas, { today }) {
   }
 }
 
+/**
+ * The posts that count toward one posting goal: posted on the goal's platform, with a published date from `from` to
+ * `today` (both included). Drafts, scheduled posts and posts with no date never count. A date carried over from a
+ * target post date counts, and is flagged (verified: false) so it can be confirmed. Each idea counts once.
+ */
+export function goalPosts(ideas, goal, { from, today }) {
+  const seen = new Set()
+  const counted = []
+  for (const card of ideas) {
+    if (seen.has(card.id)) continue
+    const post = postedOn(card).find((item) => item.platform === goal.platform)
+    if (!post || !inDays(post.date, from, today)) continue
+    seen.add(card.id)
+    counted.push({ card, ...post })
+  }
+  return counted
+}
+
+/** Where a count stands against a goal: reached at `min`, over above `max` (going over is fine, never a failure). */
+export const goalStatus = (count, { min, max = min }) => ({ reached: count >= min, over: count > max, left: Math.max(0, min - count) })
+
 /** Progress toward each weekly posting goal: posts on that platform with a published date in the period. */
 function rhythm(ideas, { today, goals }) {
   const from = addDays(today, -(PERIODS.rhythm - 1))
-  const posts = ideas.flatMap(postedOn).filter((item) => inDays(item.date, from, today))
   return goals.map((goal) => {
-    const mine = posts.filter((item) => item.platform === goal.platform)
-    return { ...goal, count: mine.length, unverified: mine.filter((item) => !item.verified).length, reached: mine.length >= goal.min, over: mine.length > goal.max, days: PERIODS.rhythm }
+    const counted = goalPosts(ideas, goal, { from, today })
+    const max = goal.max ?? goal.min
+    const unverified = counted.filter((item) => !item.verified).length
+    return { ...goal, max, count: counted.length, unverified, ...goalStatus(counted.length, { min: goal.min, max }), days: PERIODS.rhythm }
   })
 }
 

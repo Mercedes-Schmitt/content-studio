@@ -30,6 +30,7 @@ test('values are checked against the same lists and limits as the website', () =
   assert.deepEqual(checkValue(FIELD.hooks, [' A ', 'a', 'B', ''], 'hooks'), { value: ['A', 'B'] })
   assert.equal(checkValue(FIELD.hooks, Array.from({ length: 11 }, (_, i) => `h${i}`), 'hooks').error.code, 'too_many')
   assert.deepEqual(checkValue(FIELD.content_types, ['ugc', 'photo'], 'content_types'), { value: ['photo', 'ugc'] })
+  assert.deepEqual(checkValue(FIELD.content_types, ['article'], 'content_types'), { value: ['article'] }) // Written article
   assert.equal(checkValue(FIELD.series_id, 'nope', 'series_id', { seriesIds: new Set(['s1']) }).error.code, 'unknown_series')
   assert.deepEqual(checkValue(FIELD.shot_list, ['Wide shot', { text: 'Close', done: true }], 'shot_list', { newId }).value.map((s) => [s.text, s.done]), [['Wide shot', false], ['Close', true]])
 })

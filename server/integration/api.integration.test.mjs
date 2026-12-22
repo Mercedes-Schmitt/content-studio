@@ -687,7 +687,7 @@ test('dashboard: built from the website’s one planner load, it matches records
   assert.deepEqual([data.summary.published.ideas, data.summary.open.total, data.summary.open.high, data.summary.due.total, data.summary.due.scheduled, data.summary.footage.filmed], [1, 3, 1, 1, 1, 1])
   assert.deepEqual(data.next.items.map((item) => [item.card.title, item.overdue, item.step.label]), [['Nara walk', true, 'Edit'], ['Osaka carousel', false, 'Scheduled']])
   assert.ok(data.next.items.every((item) => /^IDEA-\d{3}$/.test(item.card.ref)))
-  assert.deepEqual(data.rhythm.map((goal) => goal.count), [1, 0])
+  assert.deepEqual(data.rhythm.map((goal) => goal.count), [1, 0, 0])
   assert.deepEqual(data.series.map((row) => [row.name, row.posted, row.open]), [['Japan by train', 1, 1], ['Nothing here yet', 0, 0]])
   assert.equal(data.pipeline.reduce((sum, phase) => sum + phase.count, 0), data.summary.open.total)
 
