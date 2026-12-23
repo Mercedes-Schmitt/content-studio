@@ -132,7 +132,7 @@ export function finishedIdea(draft) {
 }
 
 const EDITABLE = ['title', 'inspiration', 'destination', 'seriesId', 'pillar', 'effort', 'hooks', 'preferredHook', 'caption', 'script', 'music',
-  'types', 'footage', 'shots', 'notes', 'platforms', 'publications', 'phase', 'priority', 'postDate', 'ideaDate']
+  'types', 'footage', 'shots', 'notes', 'platforms', 'publications', 'phase', 'priority', 'postDate', 'ideaDate', 'article']
 
 /** Whether the page has changes that haven't been saved, comparing what would be saved with what was loaded. */
 export function hasUnsavedChanges(draft, saved) {

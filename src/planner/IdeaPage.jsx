@@ -9,7 +9,8 @@ import { CopyButton, MoreMenu, ShotList } from './controls.jsx'
 import { SeriesPicker } from './SeriesPicker.jsx'
 import { Performance, performanceSummary } from './Performance.jsx'
 import { analyticsConflicts } from '../../shared/analytics.mjs'
-import { articleUrl } from '../../shared/articles.mjs'
+import { articleAfterUrl, articleUrl, urlChoices } from '../../shared/articles.mjs'
+import { usePublishedArticles } from './publishedArticles.js'
 
 const LEAVE_WARNING = 'You have changes that aren’t saved. Leave without saving?'
 const SECTIONS_KEY = 'studio-idea-sections'
@@ -124,6 +125,11 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onSaveAnalytics, on
   const scriptLabel = writingLabel(draft.platforms, 'script')
   const blog = captionLabel !== 'Caption' // only for the blog: the caption box holds a whole article
   const shots = shotProgress(draft.shots)
+  // Footage not required: no shot list to fill in (what's there is kept, just not shown).
+  const showShots = draft.footage !== 'not-required'
+  // The Blog link offers the published articles no other idea is linked to; picking one links the article here too.
+  const published = usePublishedArticles(draft.platforms.includes('blog'))
+  const blogChoices = urlChoices(published, cards || [], draft.id)
   const filled = (...values) => values.filter((value) => (Array.isArray(value) ? value.length : value)).length
   const title = draft.title.trim() || (isNew ? 'New idea' : 'Untitled idea')
   // Platforms whose publishing details differ from what's saved: analytics wait until they're saved.
@@ -214,7 +220,7 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onSaveAnalytics, on
         <label>Music<input value={draft.music} onChange={set('music')} placeholder="Song, artist, or trending sound link" maxLength={300} /></label>
       </Section>
 
-      <Section id="production" title="Production" open={open.production} onToggle={setOpen} summary={[labelOf(FOOTAGE, draft.footage), shots.total && `${shots.done} of ${shots.total} shots filmed`].filter(Boolean).join(' · ')}>
+      <Section id="production" title="Production" open={open.production} onToggle={setOpen} summary={[labelOf(FOOTAGE, draft.footage), showShots && shots.total && `${shots.done} of ${shots.total} shots filmed`].filter(Boolean).join(' · ')}>
         <fieldset className="pill-pick types">
           <legend>Content type and editing style</legend>
           {TYPES.map((type) => (
@@ -227,7 +233,7 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onSaveAnalytics, on
         <label>Footage status
           <select value={draft.footage} onChange={set('footage')}><option value="">Not set</option>{FOOTAGE.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</select>
         </label>
-        <ShotList shots={draft.shots} onChange={(next) => change({ shots: next })} />
+        {showShots && <ShotList shots={draft.shots} onChange={(next) => change({ shots: next })} />}
         <label>Notes<textarea value={draft.notes} onChange={set('notes')} rows={3} maxLength={5000} /></label>
       </Section>
 
@@ -250,13 +256,6 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onSaveAnalytics, on
             </label>
           ))}
         </fieldset>
-        {/* The blog article linked to this idea (set on the Blog Articles page): shown for blog ideas, or once linked. */}
-        {(draft.article || draft.platforms.includes('blog')) && <p className="idea-article">
-          <span className="idea-article-label">Blog article</span>
-          {draft.article
-            ? <><a href={articleUrl(draft.article)} target="_blank" rel="noopener">{draft.article}</a> <a className="idea-article-change" href="#articles">Change on Blog Articles</a></>
-            : <span className="muted">None linked. <a className="idea-article-change" href="#articles">Link one on Blog Articles</a></span>}
-        </p>}
         {draft.platforms.length > 0 && (
           <fieldset className="pub-list">
             <legend>Where it’s published <span className={`pub-status pub-status-${pubStatus}`}>{labelOf(IDEA_PUBLICATION_STATUSES, pubStatus)}</span></legend>
@@ -276,7 +275,20 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onSaveAnalytics, on
                     </label>
                   )}
                   <label className="pub-url">Link to the post (optional)
-                    <input type="url" inputMode="url" value={item.url} placeholder="https://" maxLength={500} onChange={(event) => setDraft((current) => ({ ...current, publications: { ...current.publications, [item.platform]: { ...publicationOf(current, item.platform), url: event.target.value.trim() } } }))} aria-label={`${name} link`} />
+                    <input type="url" inputMode="url" value={item.url} placeholder="https://" maxLength={500} list={item.platform === 'blog' && blogChoices.length ? 'blog-article-urls' : undefined}
+                      onChange={(event) => {
+                        const url = event.target.value.trim()
+                        setDraft((current) => {
+                          const before = publicationOf(current, item.platform).url
+                          const next = { ...current, publications: { ...current.publications, [item.platform]: { ...publicationOf(current, item.platform), url } } }
+                          return item.platform === 'blog' ? { ...next, article: articleAfterUrl(current.article, before, url, blogChoices) } : next
+                        })
+                      }} aria-label={`${name} link`} />
+                    {item.platform === 'blog' && blogChoices.length > 0 && (
+                      <datalist id="blog-article-urls">
+                        {blogChoices.map((story) => <option key={story.slug} value={articleUrl(story.slug)}>{story.title}</option>)}
+                      </datalist>
+                    )}
                   </label>
                   {item.status === 'posted' && item.date && !item.verified && (
                     <p className="pub-unverified">
