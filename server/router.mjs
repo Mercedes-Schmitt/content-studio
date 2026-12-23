@@ -4,7 +4,8 @@
 import { checkAdmin, supabaseConfig } from './auth.mjs'
 import { handleApi } from './api/handler.mjs'
 import { AnalyticsConflict, CardConflict, TooManyDeletes, supabaseStore } from './cardStore.mjs'
-import { localNow } from '../shared/dates.mjs'
+import { localNow, localToday } from '../shared/dates.mjs'
+import { DraftError, cancelSchedule, draftSetup, listDrafts, publishDraft, scheduleDraft } from './drafts.mjs'
 import { supabaseKv } from './kv.mjs'
 import { readPublishLog } from './publishLog.mjs'
 import { fetchSeoFiles, mergeSeoReport } from './seo.mjs'
@@ -88,6 +89,30 @@ export async function handle(request, env = {}, deps = {}) {
         if (error instanceof TooManyDeletes) return json(409, { error: error.message })
         if (error instanceof AnalyticsConflict) return json(409, { error: error.message, analytics: true })
         if (error instanceof CardConflict) return json(409, { error: error.message, conflict: true, ids: error.ids })
+        throw error
+      }
+    }
+
+    // Drafts in the site repo, and publishing or scheduling them (drafts.mjs). GitHub does the work; nothing here
+    // touches the database.
+    if (url.pathname === '/api/drafts' || url.pathname.startsWith('/api/drafts/')) {
+      const timeZone = env.STUDIO_TIMEZONE || 'Asia/Singapore'
+      const at = new Date(deps.now ? deps.now() : Date.now())
+      const setup = draftSetup(env)
+      const list = async () => (setup.read ? listDrafts(env, { fetchImpl }) : [])
+      try {
+        if (url.pathname === '/api/drafts' && request.method === 'GET') return json(200, { setup: { read: setup.read, publish: setup.publish }, timezone: timeZone, now: localNow(timeZone, at), drafts: await list() })
+        let body
+        try { body = await readJson(request, 10_000) } catch { return json(400, { error: 'Could not read that request.' }) }
+        const slug = String(body?.slug || '')
+        let done
+        if (url.pathname === '/api/drafts/publish' && request.method === 'POST') done = await publishDraft(env, { slug, factsChecked: body.factsChecked === true, today: localToday(timeZone, at) }, { fetchImpl })
+        else if (url.pathname === '/api/drafts/schedule' && request.method === 'POST') done = await scheduleDraft(env, { slug, at: String(body.at || ''), factsChecked: body.factsChecked === true, now: localNow(timeZone, at) }, { fetchImpl })
+        else if (url.pathname === '/api/drafts/schedule' && request.method === 'DELETE') done = await cancelSchedule(env, { slug }, { fetchImpl })
+        else return json(404, { error: 'Not found' })
+        return json(200, { done, now: localNow(timeZone, at), drafts: await list() })
+      } catch (error) {
+        if (error instanceof DraftError) return json(error.status, { error: error.message })
         throw error
       }
     }

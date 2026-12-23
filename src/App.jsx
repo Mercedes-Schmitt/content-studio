@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { mayLeave } from './leaveGuard.js'
 import { setStudioTimeZone } from './planner/bits.jsx'
 import { DashboardPage } from './pages/DashboardPage.jsx'
+import { DraftsPage } from './pages/DraftsPage.jsx'
 import { AnalyticsPage } from './pages/AnalyticsPage.jsx'
 import { PlannerPage } from './pages/PlannerPage.jsx'
 import { PublishLogPage } from './pages/PublishLogPage.jsx'
@@ -10,6 +11,7 @@ import { SharePage } from './pages/SharePage.jsx'
 
 const SECTIONS = [
   { id: 'planner', label: 'Content Planner', icon: '◷', Page: PlannerPage },
+  { id: 'drafts', label: 'Drafts', icon: '✐', Page: DraftsPage },
   { id: 'analytics', label: 'Analytics', icon: '▥', Page: AnalyticsPage },
   { id: 'seo', label: 'SEO', icon: '↗', Page: SeoPage },
   { id: 'share', label: 'Share', icon: '✎', Page: SharePage },
