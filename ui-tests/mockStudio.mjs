@@ -7,6 +7,7 @@ import react from '@vitejs/plugin-react'
 import { handle } from '../server/router.mjs'
 import { cleanCards } from '../server/planner.mjs'
 import { createFakeSupabase } from '../server/testing/fakeSupabase.mjs'
+import { fakeGithub, story } from '../server/testing/fakeGithub.mjs'
 import { addDays, localToday } from '../shared/dates.mjs'
 
 export const TIMEZONE = 'Asia/Singapore'
@@ -27,8 +28,15 @@ export function exampleCards(today = localToday(TIMEZONE)) {
   ])
 }
 
-/** Starts the app on a free port. Returns { url, close, fake }. */
-export async function startMockStudio({ cards = exampleCards() } = {}) {
+/** Example blog stories in the (fake) site repo: one ready draft, one blocked, one published. */
+export const exampleStories = () => ({
+  'bali-on-30-a-day.mdx': story({ title: '"Bali on *$30* a day"', description: '"A cheap week in Bali."', date: '2026-12-01', draft: 'true', needs_verification: 'true' }),
+  'where-to-stay-in-singapore.mdx': story({ title: '"Where to stay in Singapore: 6 areas for every *budget*"', description: '"Neighborhoods."', date: '2026-12-07', draft: 'true' }, '<Todo>price</Todo> <PhotoSlot label="River" />'),
+  'kyoto-all-nighter.mdx': story({ title: '"Kyoto all-nighter"', description: '"Night."', date: '2026-11-25', draft: 'false', needs_verification: 'false' }),
+})
+
+/** Starts the app on a free port. Returns { url, close, fake, github }. stories: the fake site repo's story files. */
+export async function startMockStudio({ cards = exampleCards(), stories = exampleStories() } = {}) {
   const fake = await createFakeSupabase()
   const adminId = await fake.addAdmin('me@example.com')
   await fake.fetchImpl(`${fake.env.SUPABASE_URL}/rest/v1/rpc/studio_save_cards`, {
@@ -36,7 +44,10 @@ export async function startMockStudio({ cards = exampleCards() } = {}) {
     headers: { apikey: fake.env.SUPABASE_ANON_KEY, Authorization: `Bearer user:${adminId}` },
     body: JSON.stringify({ p_save: cards.map((card) => ({ card })), p_remove: [] }),
   })
-  const env = { ...fake.env, STUDIO_NAME: 'Tester', STUDIO_TIMEZONE: TIMEZONE }
+  const github = fakeGithub(stories)
+  const env = { ...fake.env, ...github.env, STUDIO_NAME: 'Tester', STUDIO_TIMEZONE: TIMEZONE }
+  // GitHub calls go to the fake repo, everything else to the fake database.
+  const fetchImpl = (input, init) => (String(typeof input === 'string' ? input : input.url).startsWith('https://api.github.com/') ? github.fetchImpl(input, init) : fake.fetchImpl(input, init))
   const api = {
     name: 'studio-test-api',
     configureServer(server) {
@@ -45,7 +56,7 @@ export async function startMockStudio({ cards = exampleCards() } = {}) {
         let body = ''
         for await (const chunk of req) body += chunk
         const request = new Request(`http://${req.headers.host}${req.url}`, { method: req.method, headers: req.headers, ...(body && req.method !== 'GET' ? { body } : {}) })
-        const deps = { auth: async () => ({ ok: true, token: `user:${adminId}`, email: 'me@example.com' }), fetchImpl: fake.fetchImpl, api: { fetchImpl: fake.fetchImpl } }
+        const deps = { auth: async () => ({ ok: true, token: `user:${adminId}`, email: 'me@example.com' }), fetchImpl, api: { fetchImpl: fake.fetchImpl } }
         const response = await handle(request, env, deps)
         res.writeHead(response.status, { 'Content-Type': 'application/json' })
         res.end(await response.text())
@@ -62,5 +73,5 @@ export async function startMockStudio({ cards = exampleCards() } = {}) {
   })
   await server.listen()
   const { port } = server.httpServer.address()
-  return { url: `http://127.0.0.1:${port}`, fake, close: () => server.close() }
+  return { url: `http://127.0.0.1:${port}`, fake, github, close: () => server.close() }
 }
