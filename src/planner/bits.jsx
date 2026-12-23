@@ -32,7 +32,7 @@ export const blankIdea = (fields = {}) => ({ id: newId(), title: '', ...IDEA_DEF
 
 // A copy to make a variation: everything carries over (platforms too) except the phase, which goes back to Concept.
 // A copy starts again: not published anywhere and no analytics (those belong to the original's posts).
-export const duplicateOf = (card) => ({ ...card, id: newId(), ref: '', version: undefined, phase: 'concept', publications: {}, analytics: {}, created: '', updated: '' })
+export const duplicateOf = (card) => ({ ...card, id: newId(), ref: '', version: undefined, phase: 'concept', publications: {}, analytics: {}, article: '', created: '', updated: '' })
 
 /**
  * Every platform an idea is for, as icons (with their names for screen readers), or nothing. With card, each icon

@@ -126,8 +126,8 @@ function encode(text) {
   return btoa(binary)
 }
 
-/** Every unpublished story, oldest date first: [{ slug, title, date, needsVerification, publishAt, problems, ready }]. */
-export async function listDrafts(env, { fetchImpl = fetch } = {}) {
+/** Every story in the blog, as readDraft describes it (published ones have draft: false). */
+export async function listStories(env, { fetchImpl = fetch } = {}) {
   const get = github(env, fetchImpl)
   const response = await get(`${WRITING}?ref=${BRANCH}`, { headers: { Accept: 'application/vnd.github+json' } })
   if (!response.ok) throw new DraftError('Could not read the stories from GitHub.', 502)
@@ -137,7 +137,21 @@ export async function listDrafts(env, { fetchImpl = fetch } = {}) {
     if (!raw.ok) throw new DraftError('Could not read the stories from GitHub.', 502)
     return readDraft(file.name.replace(/\.mdx?$/, ''), await raw.text())
   }))
-  return stories.filter((story) => story.draft).sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.slug.localeCompare(b.slug))
+  return stories
+}
+
+/** Drafts oldest date first, published stories newest first. */
+export function splitStories(stories) {
+  const byDate = (a, b) => (a.date || '').localeCompare(b.date || '') || a.slug.localeCompare(b.slug)
+  return {
+    drafts: stories.filter((story) => story.draft).sort(byDate),
+    published: stories.filter((story) => !story.draft).sort((a, b) => byDate(b, a)),
+  }
+}
+
+/** Every unpublished story, oldest date first: [{ slug, title, date, needsVerification, publishAt, problems, ready }]. */
+export async function listDrafts(env, { fetchImpl = fetch } = {}) {
+  return splitStories(await listStories(env, { fetchImpl })).drafts
 }
 
 async function loadStory(env, slug, fetchImpl) {

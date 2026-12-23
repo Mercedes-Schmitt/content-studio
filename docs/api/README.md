@@ -105,7 +105,8 @@ Content-Type: application/json
   time: `"publications": [{ "platform": "tiktok", "status": "posted", "published_date": "2026-12-20" }]`. Platforms
   not listed are left alone, and so are fields left out. `posted` with no date uses today; dates can't be in the
   future. `publishing.publication_status` shows the idea as a whole: `posted`, `partially-posted`, `scheduled` or
-  `not-posted` (filter with `?publication_status=`). Each platform is its own change in the preview
+  `not-posted` (filter with `?publication_status=`). `publishing.blog_article` is the blog article linked to the idea on
+  the website's Blog Articles page (`slug` and `url`), or null; it's read-only through the API. Each platform is its own change in the preview
   (`publications.tiktok`), so it can be excluded on its own.
 - The `posted` phase follows the platforms: it's set when every platform is posted and cleared when one isn't. Sending
   `"phase": "posted"` (as older integrations do) marks every platform posted, today unless it already has a date.

@@ -2937,6 +2937,28 @@
                 ],
                 "description": "Worked out from the platforms: posted on every platform, partially-posted on some, scheduled (none posted, one scheduled) or not-posted."
               },
+              "blog_article": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "slug",
+                  "url"
+                ],
+                "description": "The blog article this idea is linked to, set on the website (Blog Articles page). Read-only. url is where it is, or will be once published.",
+                "properties": {
+                  "slug": {
+                    "type": "string",
+                    "description": "The article's file name in the site, e.g. how-i-save-hundreds-on-accommodation."
+                  },
+                  "url": {
+                    "type": "string",
+                    "format": "uri"
+                  }
+                }
+              },
               "phase": {
                 "type": [
                   "string",

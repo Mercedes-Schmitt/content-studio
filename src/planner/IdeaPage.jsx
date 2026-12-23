@@ -9,6 +9,7 @@ import { CopyButton, MoreMenu, ShotList } from './controls.jsx'
 import { SeriesPicker } from './SeriesPicker.jsx'
 import { Performance, performanceSummary } from './Performance.jsx'
 import { analyticsConflicts } from '../../shared/analytics.mjs'
+import { articleUrl } from '../../shared/articles.mjs'
 
 const LEAVE_WARNING = 'You have changes that aren’t saved. Leave without saving?'
 const SECTIONS_KEY = 'studio-idea-sections'
@@ -249,6 +250,13 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onSaveAnalytics, on
             </label>
           ))}
         </fieldset>
+        {/* The blog article linked to this idea (set on the Blog Articles page): shown for blog ideas, or once linked. */}
+        {(draft.article || draft.platforms.includes('blog')) && <p className="idea-article">
+          <span className="idea-article-label">Blog article</span>
+          {draft.article
+            ? <><a href={articleUrl(draft.article)} target="_blank" rel="noopener">{draft.article}</a> <a className="idea-article-change" href="#articles">Change on Blog Articles</a></>
+            : <span className="muted">None linked. <a className="idea-article-change" href="#articles">Link one on Blog Articles</a></span>}
+        </p>}
         {draft.platforms.length > 0 && (
           <fieldset className="pub-list">
             <legend>Where it’s published <span className={`pub-status pub-status-${pubStatus}`}>{labelOf(IDEA_PUBLICATION_STATUSES, pubStatus)}</span></legend>

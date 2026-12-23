@@ -1,5 +1,6 @@
-// UI test for the Drafts page, in Chrome against the local mock studio and an in-memory site repo (never the real
-// GitHub repo): the table and statuses, publishing with the facts check, scheduling and cancelling, and phone layout.
+// UI test for the Blog Articles page, in Chrome against the local mock studio and an in-memory site repo (never the
+// real GitHub repo): drafts and published sections, Read draft, linking articles to ideas, publishing with the facts
+// check, scheduling and cancelling, and phone layout.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -21,13 +22,13 @@ before(async () => {
 })
 after(async () => { await browser?.close(); await studio?.close() })
 
-async function open(viewport) {
+async function open(viewport, hash = '#articles') {
   const page = await browser.newPage()
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
   await page.setViewport(viewport)
-  await page.goto(`${studio.url}/#drafts`, { waitUntil: 'networkidle0' })
+  await page.goto(`${studio.url}/${hash}`, { waitUntil: 'networkidle0' })
   await page.waitForSelector('.drafts-table')
   return { page, errors }
 }
@@ -43,6 +44,43 @@ const setValue = (page, selector, value) => page.evaluate((sel, val) => {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }, selector, value)
 const row = (page, slug) => page.evaluate((s) => [...document.querySelectorAll('.drafts-table tbody tr')].find((tr) => tr.textContent.includes(s))?.textContent || '', slug)
+
+test('blog articles: the menu name, the title, drafts then published, Read draft, and linking an article to an idea', async () => {
+  const { page, errors } = await open(LAPTOP, '#drafts') // the old address still opens the page
+  assert.ok((await texts(page, '#studio-nav .nav-label')).includes('Blog Articles'))
+  assert.equal(await page.$eval('.drafts h1', (node) => node.textContent), 'Articles')
+  assert.deepEqual((await texts(page, '.drafts-heading')).map((text) => text.replace(/\d+$/, '').trim()), ['Drafts', 'Published'])
+  const read = await page.$$eval('.drafts-table:not(.published) a.button', (links) => links.map((a) => [a.textContent, a.href, a.target]))
+  assert.deepEqual(read[0], ['Read draft', 'https://drafts-preview.example/stories/bali-on-30-a-day/', '_blank'])
+  assert.equal(await page.$eval('.drafts-table.published a.button', (a) => a.href), 'https://actuallyonmymind.com/stories/kyoto-all-nighter/')
+
+  // Link the published Kyoto story to the blog idea: blog ideas are listed first, and the link is saved on the idea.
+  const select = '.drafts-table.published select'
+  await page.waitForFunction((sel) => !document.querySelector(sel).disabled, {}, select)
+  assert.equal(await page.$eval(select, (node) => node.querySelector('optgroup').label), 'Blog ideas')
+  await page.select(select, 'blog')
+  await page.waitForSelector('.drafts-table.published .drafts-idea-link')
+  await page.waitForFunction(() => !document.body.textContent.includes('Saving…'))
+  // Linking the same idea to a draft moves it: the published story is unlinked.
+  await page.select('.drafts-table:not(.published) select', 'blog')
+  await page.waitForFunction(() => !document.querySelector('.drafts-table.published .drafts-idea-link'))
+  await page.waitForFunction(() => !document.body.textContent.includes('Saving…'))
+  await page.reload({ waitUntil: 'networkidle0' })
+  await page.waitForFunction(() => document.querySelector('.drafts-table:not(.published) select') && !document.querySelector('.drafts-table:not(.published) select').disabled)
+  assert.deepEqual(await page.$$eval('.drafts-table select', (nodes) => nodes.map((node) => node.value)), ['blog', '', ''])
+  assert.equal(await page.$eval('.drafts-idea-link', (a) => a.getAttribute('href')), '#planner/idea/blog')
+  // The idea page shows the linked article.
+  await page.goto(`${studio.url}/#planner/idea/blog`, { waitUntil: 'networkidle0' })
+  await page.waitForSelector('.idea-article a')
+  assert.equal(await page.$eval('.idea-article a', (a) => [a.textContent, a.href].join(' ')), 'bali-on-30-a-day https://actuallyonmymind.com/stories/bali-on-30-a-day/')
+  await page.goto(`${studio.url}/#articles`, { waitUntil: 'networkidle0' })
+  await page.waitForFunction(() => document.querySelector('.drafts-table:not(.published) select') && !document.querySelector('.drafts-table:not(.published) select').disabled)
+  // Unlink again so the other tests start clean.
+  await page.select('.drafts-table:not(.published) select', '')
+  await page.waitForFunction(() => !document.querySelector('.drafts-idea-link'))
+  await page.waitForFunction(() => !document.body.textContent.includes('Saving…'))
+  assert.deepEqual(errors, [])
+})
 
 // Runs first, while the ready draft is still a draft (the laptop test publishes it).
 test('drafts on a phone: rows become cards, nothing wider than the screen, 16px inputs', async () => {
@@ -61,7 +99,8 @@ test('drafts on a phone: rows become cards, nothing wider than the screen, 16px 
 
 test('drafts on a laptop: statuses, publish with the facts check, schedule, cancel', async () => {
   const { page, errors } = await open(LAPTOP)
-  assert.deepEqual(await texts(page, '.drafts-slug'), ['bali-on-30-a-day', 'where-to-stay-in-singapore']) // the published story isn't listed
+  assert.deepEqual(await texts(page, '.drafts-table:not(.published) .drafts-slug'), ['bali-on-30-a-day', 'where-to-stay-in-singapore'])
+  assert.deepEqual(await texts(page, '.drafts-table.published .drafts-slug'), ['kyoto-all-nighter'])
   assert.deepEqual(await texts(page, '.drafts-status'), ['Ready', 'Not ready'])
   assert.match(await row(page, 'where-to-stay'), /1 “To fill” mark left, 1 photo placeholder left/)
   const blockedButtons = await page.evaluate(() => [...document.querySelectorAll('.drafts-table tbody tr')[1].querySelectorAll('button')].map((b) => b.disabled))
@@ -92,7 +131,8 @@ test('drafts on a laptop: statuses, publish with the facts check, schedule, canc
   await page.waitForFunction(() => !document.querySelector('.dialog'))
   assert.match(await page.$eval('.drafts-notice', (node) => node.textContent), /is published\. The site is rebuilding/)
   assert.equal(await page.$eval('.drafts-notice a', (node) => node.href), 'https://actuallyonmymind.com/stories/bali-on-30-a-day/')
-  assert.deepEqual(await texts(page, '.drafts-slug'), ['where-to-stay-in-singapore'])
+  assert.deepEqual(await texts(page, '.drafts-table:not(.published) .drafts-slug'), ['where-to-stay-in-singapore'])
+  assert.deepEqual(await texts(page, '.drafts-table.published .drafts-slug'), ['bali-on-30-a-day', 'kyoto-all-nighter']) // newest first
   assert.equal(field(studio.github.files.get('bali-on-30-a-day.mdx'), 'draft'), 'false')
   assert.deepEqual(studio.github.commits.map((c) => c.message.split(' ')[0]), ['Schedule', 'Unschedule', 'Publish'])
   assert.deepEqual(errors, [])

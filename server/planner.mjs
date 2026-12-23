@@ -4,6 +4,9 @@ import { cleanAnalytics } from '../shared/analytics.mjs'
 import { cleanPublications, syncPhase } from '../shared/publishing.mjs'
 import { CATEGORIES, EFFORTS, FOOTAGE, LIMITS, OLD_STAGE_TO_PHASE, PHASES, PILLARS, PRIORITIES as PRIORITY_LIST, TYPES, ids, platformsFrom } from '../shared/plannerFields.mjs'
 
+// A blog story's file name: lowercase words joined by hyphens.
+const ARTICLE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+
 export const PHASE_IDS = ids(PHASES)
 export const PRIORITIES = ids(PRIORITY_LIST)
 const TYPE_IDS = ids(TYPES)
@@ -61,6 +64,8 @@ export function cleanCards(input) {
         effort: EFFORT_IDS.includes(raw.effort) ? raw.effort : '',
         preferredHook: hooks.includes(preferredHook) ? preferredHook : '',
         shots: cleanShots(raw.shots),
+        // The blog article this idea became (its file name in the site repo), linked on the Blog Articles page.
+        ...(ARTICLE_SLUG.test(String(raw.article || '')) && { article: raw.article }),
         // Position in the backlog (lower = higher up). Missing on ideas that haven't been ranked yet.
         ...(Number.isFinite(raw.rank) && { rank: raw.rank }),
       })
