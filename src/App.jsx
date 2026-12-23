@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { mayLeave } from './leaveGuard.js'
 import { setStudioTimeZone } from './planner/bits.jsx'
 import { DashboardPage } from './pages/DashboardPage.jsx'
-import { DraftsPage } from './pages/DraftsPage.jsx'
+import { ArticlesPage } from './pages/ArticlesPage.jsx'
 import { AnalyticsPage } from './pages/AnalyticsPage.jsx'
 import { PlannerPage } from './pages/PlannerPage.jsx'
 import { PublishLogPage } from './pages/PublishLogPage.jsx'
@@ -11,7 +11,7 @@ import { SharePage } from './pages/SharePage.jsx'
 
 const SECTIONS = [
   { id: 'planner', label: 'Content Planner', icon: '◷', Page: PlannerPage },
-  { id: 'drafts', label: 'Drafts', icon: '✐', Page: DraftsPage },
+  { id: 'articles', label: 'Blog Articles', icon: '✐', Page: ArticlesPage },
   { id: 'analytics', label: 'Analytics', icon: '▥', Page: AnalyticsPage },
   { id: 'seo', label: 'SEO', icon: '↗', Page: SeoPage },
   { id: 'share', label: 'Share', icon: '✎', Page: SharePage },
@@ -27,7 +27,8 @@ const savedCollapsed = () => { try { return localStorage.getItem(COLLAPSE_KEY) =
 
 // "#planner/idea/abc" is the Content Planner section, with "idea/abc" as the page inside it.
 function placeFromHash() {
-  const [id, ...rest] = window.location.hash.slice(1).split('/')
+  const [given, ...rest] = window.location.hash.slice(1).split('/')
+  const id = given === 'drafts' ? 'articles' : given // the page's old address still works
   return SECTIONS.some((section) => section.id === id) ? { section: id, route: rest.join('/') } : { section: 'home', route: '' }
 }
 

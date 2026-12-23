@@ -2,7 +2,7 @@
 // scheduling and the cron run, against an in-memory GitHub. Never touches the real site repo.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cancelSchedule, dueDrafts, field, listDrafts, publishBlock, publishDraft, readDraft, runSchedule, scheduleBlock, scheduleDraft, setFields } from './drafts.mjs'
+import { cancelSchedule, dueDrafts, field, listDrafts, listStories, publishBlock, publishDraft, readDraft, runSchedule, scheduleBlock, scheduleDraft, setFields, splitStories } from './drafts.mjs'
 import { fakeGithub, story } from './testing/fakeGithub.mjs'
 import { handle } from './router.mjs'
 
@@ -56,9 +56,11 @@ test('what may be published, and when', () => {
   assert.deepEqual(dueDrafts(drafts, '2027-01-01T00:15').map((d) => d.slug), ['a', 'b'])
 })
 
-test('listing drafts: only unpublished stories, oldest first; a read-only token is enough', async () => {
-  const gh = fakeGithub(files())
+test('listing stories: drafts oldest first, published newest first; a read-only token is enough', async () => {
+  const gh = fakeGithub({ ...files(), 'nikko.mdx': story({ title: 'Nikko', description: 'D', date: '2026-12-10', draft: 'false' }) })
   assert.deepEqual((await listDrafts(gh.readOnlyEnv, { fetchImpl: gh.fetchImpl })).map((d) => d.slug), ['bali', 'where-to-stay'])
+  const { drafts, published } = splitStories(await listStories(gh.readOnlyEnv, { fetchImpl: gh.fetchImpl }))
+  assert.deepEqual([drafts.map((d) => d.slug), published.map((d) => d.slug)], [['bali', 'where-to-stay'], ['nikko', 'kyoto']])
 })
 
 test('publishing: a ready story goes live dated today; blocked, unchecked and read-only attempts change nothing', async () => {
@@ -124,17 +126,18 @@ test('a story changed on GitHub since it was read is not overwritten', async () 
 
 test('the drafts API: signed-in only, same-site writes only, setup flags, and errors as plain messages', async () => {
   const gh = fakeGithub(files())
-  const env = { SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'anon', STUDIO_TIMEZONE: 'Asia/Singapore', ...gh.env }
+  const env = { SUPABASE_URL: 'https://x.supabase.co', SUPABASE_ANON_KEY: 'anon', STUDIO_TIMEZONE: 'Asia/Singapore', DRAFT_PREVIEW_URL: 'https://drafts-site.example.workers.dev/', ...gh.env }
   const now = () => Date.parse('2026-12-23T02:00:00Z') // 10:00 in Singapore
   const call = (path, { method = 'GET', body, headers = {}, auth = async () => ({ ok: true, token: 't' }), useEnv = env } = {}) =>
     handle(new Request(`https://studio.test${path}`, { method, headers: { 'Content-Type': 'application/json', ...headers }, ...(body ? { body: JSON.stringify(body) } : {}) }), useEnv, { auth, fetchImpl: gh.fetchImpl, now, store: {}, kv: {} })
 
   assert.equal((await call('/api/drafts', { auth: async () => ({ ok: false, status: 401, error: 'Sign in' }) })).status, 401)
   const list = await (await call('/api/drafts')).json()
-  assert.deepEqual([list.setup, list.now, list.drafts.map((d) => d.slug)], [{ read: true, publish: true }, '2026-12-23T10:00', ['bali', 'where-to-stay']])
+  assert.deepEqual([list.setup, list.now, list.drafts.map((d) => d.slug), list.published.map((d) => d.slug)], [{ read: true, publish: true }, '2026-12-23T10:00', ['bali', 'where-to-stay'], ['kyoto']])
+  assert.equal(list.previewUrl, 'https://drafts-site.example.workers.dev') // no trailing slash
   // Without any token: the page is told, and the list is empty (no GitHub call).
   const bare = await (await call('/api/drafts', { useEnv: { ...env, GITHUB_PUBLISH_TOKEN: '', SITE_REPO: '' } })).json()
-  assert.deepEqual([bare.setup, bare.drafts], [{ read: false, publish: false }, []])
+  assert.deepEqual([bare.setup, bare.drafts, bare.published], [{ read: false, publish: false }, [], []])
 
   assert.equal((await call('/api/drafts/publish', { method: 'POST', body: { slug: 'bali', factsChecked: true }, headers: { Origin: 'https://evil.test' } })).status, 403)
   const refused = await call('/api/drafts/publish', { method: 'POST', body: { slug: 'bali' } })
@@ -145,7 +148,7 @@ test('the drafts API: signed-in only, same-site writes only, setup flags, and er
   assert.equal((await call('/api/drafts/schedule', { method: 'DELETE', body: { slug: 'bali' } })).status, 200)
   const published = await call('/api/drafts/publish', { method: 'POST', body: { slug: 'bali' } }) // facts were confirmed when it was scheduled
   const body = await published.json()
-  assert.deepEqual([published.status, body.done.title, body.drafts.map((d) => d.slug)], [200, 'Bali on $30 a day', ['where-to-stay']])
+  assert.deepEqual([published.status, body.done.title, body.drafts.map((d) => d.slug), body.published.map((d) => d.slug)], [200, 'Bali on $30 a day', ['where-to-stay'], ['bali', 'kyoto']])
   assert.equal(field(gh.files.get('bali.mdx'), 'date'), '2026-12-23')
   assert.equal((await call('/api/drafts/other', { method: 'POST', body: { slug: 'x' } })).status, 404)
 })

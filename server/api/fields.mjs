@@ -4,6 +4,7 @@
 import { EFFORTS, FOOTAGE, LIMITS, PHASES, PILLARS, PLATFORMS, PRIORITIES, TYPES, ids, writingLabels } from '../../shared/plannerFields.mjs'
 import { shotProgress } from '../../shared/ideaBank.mjs'
 import { METRICS, SOURCES, snapshotCount } from '../../shared/analytics.mjs'
+import { articleUrl } from '../../shared/articles.mjs'
 import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, URL_MAX, ideaPublicationStatus, isUrl, publicationsOf } from '../../shared/publishing.mjs'
 
 // group: where the field sits in a full idea. creative: holds writing that a replace would lose. append: can be
@@ -226,6 +227,8 @@ export function detail(row, seriesNames, fields = null) {
         // Each with how many performance snapshots it has (GET /api/v1/content-ideas/{id}/analytics has them).
         part.publications = publicationsOut(card).map((item) => ({ ...item, analytics_snapshots: snapshotCount(card, item.platform) }))
         part.publication_status = ideaPublicationStatus(card)
+        // The blog article linked to this idea on the website's Blog Articles page (read-only here).
+        part.blog_article = card.article ? { slug: card.article, url: articleUrl(card.article) } : null
       } else part[field.name] = Array.isArray(value) ? value : emptyToNull(value)
       if (field.name === 'shot_list') part.shot_list_progress = shotProgress(card.shots)
     }

@@ -382,3 +382,9 @@ test('analytics capture times: studio time as sent, or a timestamp converted to 
   assert.equal(studioTime('2026-12-20T06:30:00Z', 'Pacific/Honolulu'), '2026-12-19T20:30')
   for (const bad of ['2026-12-20', '2026-02-30T10:00', '20/12/2026 14:30', '2026-12-20T25:00', 1734700000, null]) assert.equal(studioTime(bad, 'Asia/Singapore'), null, String(bad))
 })
+
+test('detail shows the linked blog article (or null) with its address', () => {
+  const row = (card) => ({ card: { id: 'x', kind: 'content', title: 'X', platforms: ['blog'], publications: {}, analytics: {}, hooks: [], shots: [], types: [], ...card }, ref: 'IDEA-001', version: 1, position: 1, createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' })
+  assert.equal(detail(row({}), {}).publishing.blog_article, null)
+  assert.deepEqual(detail(row({ article: 'kyoto-all-nighter' }), {}).publishing.blog_article, { slug: 'kyoto-all-nighter', url: 'https://actuallyonmymind.com/stories/kyoto-all-nighter/' })
+})

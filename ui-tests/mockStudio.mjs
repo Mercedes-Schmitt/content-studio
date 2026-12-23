@@ -45,7 +45,7 @@ export async function startMockStudio({ cards = exampleCards(), stories = exampl
     body: JSON.stringify({ p_save: cards.map((card) => ({ card })), p_remove: [] }),
   })
   const github = fakeGithub(stories)
-  const env = { ...fake.env, ...github.env, STUDIO_NAME: 'Tester', STUDIO_TIMEZONE: TIMEZONE }
+  const env = { ...fake.env, ...github.env, STUDIO_NAME: 'Tester', STUDIO_TIMEZONE: TIMEZONE, DRAFT_PREVIEW_URL: 'https://drafts-preview.example' }
   // GitHub calls go to the fake repo, everything else to the fake database.
   const fetchImpl = (input, init) => (String(typeof input === 'string' ? input : input.url).startsWith('https://api.github.com/') ? github.fetchImpl(input, init) : fake.fetchImpl(input, init))
   const api = {

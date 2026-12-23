@@ -926,3 +926,27 @@ test('analytics: publishing changes that would leave analytics invalid are refus
   assert.equal((await site('/api/planner', { method: 'PUT', body: { save: [added], remove: [] } })).status, 200)
   assert.deepEqual((await call(base)).body.platforms[0].snapshots.map((item) => item.id).at(0), 'w')
 })
+
+test('blog article link: set on the website, shown to the API (read-only), and kept when the API updates the idea', async () => {
+  const { approve, call, site } = await setup()
+  const created = await approve('/api/v1/content-ideas', 'POST', { ideas: [{ title: 'Where I stay for $15 a night', platforms: ['blog'] }] })
+  const ref = created.commit.body.created[0].ref
+  let idea = (await call(`/api/v1/content-ideas/${ref}`)).body
+  assert.equal(idea.publishing.blog_article, null)
+
+  // The Blog Articles page links the article (saved on the idea through the website).
+  const card = (await site('/api/planner')).body.cards.find((c) => c.ref === ref)
+  assert.equal((await site('/api/planner', { method: 'PUT', body: { save: [{ ...card, article: 'how-i-save-hundreds-on-accommodation' }], remove: [] } })).status, 200)
+  idea = (await call(`/api/v1/content-ideas/${ref}`)).body
+  conforms('/api/v1/content-ideas/{id}', 'get', 200, idea)
+  assert.deepEqual(idea.publishing.blog_article, { slug: 'how-i-save-hundreds-on-accommodation', url: 'https://actuallyonmymind.com/stories/how-i-save-hundreds-on-accommodation/' })
+
+  // An update through the API leaves the link alone, and the API can't set it.
+  const updated = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: idea.version, priority: 'high' })
+  assert.equal(updated.commit.status, 200)
+  idea = (await call(`/api/v1/content-ideas/${ref}`)).body
+  assert.deepEqual([idea.publishing.priority, idea.publishing.blog_article?.slug], ['high', 'how-i-save-hundreds-on-accommodation'])
+  const refused = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: idea.version, blog_article: { slug: 'other' }, mode: 'preview' } })
+  assert.equal(refused.status, 400)
+  assert.equal((await site('/api/planner')).body.cards.find((c) => c.ref === ref).article, 'how-i-save-hundreds-on-accommodation')
+})

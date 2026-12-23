@@ -199,6 +199,10 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 }
 
 .idea-created { margin: 4px 4px 0; color: var(--muted-light); font-size: 13px; }
+.idea-article { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.idea-article-label { flex-basis: 100%; color: var(--muted-light); font: 600 12px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.idea-article a { color: var(--coral-deep); font-weight: 600; }
+.idea-article .idea-article-change { font-size: 14px; font-weight: 400; }
 
 /* Performance (analytics snapshots per platform) on the idea page. */
 .perf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
@@ -355,7 +359,16 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
   .publog-entry { grid-template-columns: 1fr; padding: 16px; }
 }
 
-/* Drafts */
+/* Blog Articles (drafts and published) */
+.drafts-heading { display: flex; align-items: center; gap: 10px; margin: 40px 0 0; font-size: 22px; letter-spacing: -0.01em; }
+.drafts-count { padding: 2px 9px; border-radius: 999px; background: var(--white); border: 1px solid var(--border-light); color: var(--muted-light); font: 600 13px var(--font-sans); }
+.drafts-heading + .drafts-table, .drafts-heading + .drafts-setup { margin-top: 14px; }
+.drafts-date { font-size: 15px; white-space: nowrap; }
+.drafts-idea { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.drafts-idea select { width: 100%; max-width: 260px; min-height: 40px; padding: 6px 10px; border: 1px solid var(--border-light); border-radius: var(--radius-button); background: var(--white); color: var(--charcoal); font: 14px var(--font-sans); }
+.drafts-idea-link { color: var(--coral-deep); font-size: 13px; font-weight: 600; }
+.drafts-actions a.button { text-decoration: none; }
+.drafts-table td[data-label="Idea"] { min-width: 200px; }
 .drafts-notice { margin: 24px 0 0; padding: 14px 16px; border: 1px solid #b9dcc0; border-radius: var(--radius-card); background: #e8f4ea; color: #1d5c2a; font-size: 15px; }
 .drafts-notice a { color: #1d5c2a; font-weight: 600; }
 .drafts-error { margin: 16px 0 0; color: var(--coral-deep); }
@@ -385,6 +398,8 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
   .drafts-table td { padding: 10px 16px; border-top: 0; }
   .drafts-table td:first-child { padding-top: 16px; }
   .drafts-table td:last-child { padding-bottom: 16px; }
+  .drafts-idea select { max-width: none; font-size: 16px; }
+  .drafts-table td[data-label="Idea"] { min-width: 0; }
   .drafts-table td.drafts-actions { display: flex; flex-wrap: wrap; gap: 8px; white-space: normal; text-align: left; }
   .drafts-actions .button + .button { margin-left: 0; }
 }

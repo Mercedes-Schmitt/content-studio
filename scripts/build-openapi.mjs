@@ -130,7 +130,14 @@ const groupSchema = (group) => {
   const properties = {}
   for (const field of IDEA_FIELDS.filter((item) => item.group === group)) {
     properties[field.name === 'series_id' ? 'series' : field.name] = outputSchema(field)
-    if (field.name === 'publications') properties.publication_status = IDEA_PUBLICATION_STATUS
+    if (field.name === 'publications') {
+      properties.publication_status = IDEA_PUBLICATION_STATUS
+      properties.blog_article = nullable({
+        type: 'object', additionalProperties: false, required: ['slug', 'url'],
+        description: 'The blog article this idea is linked to, set on the website (Blog Articles page). Read-only. url is where it is, or will be once published.',
+        properties: { slug: { type: 'string', description: 'The article\'s file name in the site, e.g. how-i-save-hundreds-on-accommodation.' }, url: { type: 'string', format: 'uri' } },
+      })
+    }
     if (field.name === 'shot_list') properties.shot_list_progress = { type: 'object', additionalProperties: false, required: ['done', 'total'], properties: { done: { type: 'integer' }, total: { type: 'integer' } } }
   }
   return { type: 'object', additionalProperties: false, properties }

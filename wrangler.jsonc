@@ -6,6 +6,9 @@
   // Optional secret: GITHUB_PUBLISH_TOKEN (fine-grained, site repo only, Contents read and write) lets the Drafts page
   // publish and schedule blog stories. Without it the Drafts page only lists them:
   //   npx wrangler secret put GITHUB_PUBLISH_TOKEN
+  // Optional secret: DRAFT_PREVIEW_URL, the blog's hidden draft preview, for the Read draft button. A secret, not a var,
+  // because this repo is public and the address should stay unlisted:
+  //   npx wrangler secret put DRAFT_PREVIEW_URL
   // Required for API writes (see docs/api/README.md): a long random secret that signs previews:
   //   npx wrangler secret put STUDIO_API_PREVIEW_SECRET
   "name": "content-studio",
