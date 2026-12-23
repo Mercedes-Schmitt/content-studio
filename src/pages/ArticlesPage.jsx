@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { usePlanner } from '../planner/usePlanner.js'
-import { ideaFor, relink } from '../../shared/articles.mjs'
+import { choiceLabel, findChoice, ideaFor, linkChoices, relink } from '../../shared/articles.mjs'
 
 // Blog Articles: every story in the site repo on GitHub. Drafts at the top, with what still blocks each one, a link
 // to read it on the hidden preview site, and Publish now or a set publish time; published stories below. Each
@@ -40,6 +40,7 @@ export function ArticlesPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState(null)
   const [dialog, setDialog] = useState(null) // { kind: 'publish' | 'schedule', draft }
+  const [linking, setLinking] = useState(null) // the story whose Link idea dialog is open
   const planner = usePlanner()
   const ideas = (planner.cards || []).filter((card) => card.kind === 'content')
 
@@ -54,13 +55,13 @@ export function ArticlesPage() {
     setNotice(message)
     setDialog(null)
   }
-  const link = (slug, ideaId) => {
-    const changed = relink(ideas, slug, ideaId)
+  const link = (story, ideaId) => {
+    const changed = relink(ideas, story.slug, ideaId, { published: !story.draft })
     if (changed.length) planner.upsert(...changed)
   }
 
   const setup = data?.setup
-  const ideaCell = (story) => <IdeaPicker story={story} ideas={ideas} loading={!planner.cards} onLink={link} />
+  const ideaCell = (story) => <IdeaCell story={story} ideas={ideas} loading={!planner.cards} onOpen={() => setLinking(story)} />
   return (
     <section className="drafts">
       <p className="kicker">Blog</p>
@@ -139,6 +140,10 @@ export function ArticlesPage() {
         </>
       )}
 
+      {linking && createPortal(
+        <LinkDialog story={linking} choices={linkChoices(ideas)} onClose={() => setLinking(null)} onSave={(ideaId) => { link(linking, ideaId); setLinking(null) }} />,
+        document.body,
+      )}
       {dialog && createPortal(
         <ActionDialog dialog={dialog} now={data.now} timezone={data.timezone} onClose={() => setDialog(null)} onDone={done} />,
         document.body,
@@ -147,20 +152,59 @@ export function ArticlesPage() {
   )
 }
 
-// Which idea an article came from. Blog ideas are listed first; an idea already linked to another article says so.
-function IdeaPicker({ story, ideas, loading, onLink }) {
+// Which idea an article came from: its reference, opening the idea in a new tab, or a Link idea button.
+function IdeaCell({ story, ideas, loading, onOpen }) {
   const current = ideaFor(ideas, story.slug)
-  const label = (idea) => `${idea.title || 'Untitled idea'}${idea.article && idea.article !== story.slug ? ' (linked to another article)' : ''}`
-  const blog = ideas.filter((idea) => (idea.platforms || []).includes('blog'))
-  const other = ideas.filter((idea) => !(idea.platforms || []).includes('blog'))
+  if (current) {
+    return <a className="drafts-idea-ref" href={`#planner/idea/${current.id}`} target="_blank" rel="noopener" aria-label={`${current.ref || 'Idea'}: ${current.title} (opens in a new tab)`}>{current.ref || 'Open idea'}</a>
+  }
+  return <button type="button" className="button small" disabled={loading} onClick={onOpen}>{loading ? 'Loading…' : 'Link idea'}</button>
+}
+
+// Picks the idea an article came from: only article ideas not linked yet, searchable. Clicking outside does nothing;
+// it closes only with Save or the X (or Escape, the keyboard's X), so nothing is lost or saved by accident.
+function LinkDialog({ story, choices, onClose, onSave }) {
+  const [typed, setTyped] = useState('')
+  const [problem, setProblem] = useState('')
+  const chosen = findChoice(choices, typed)
+  const title = story.title || story.slug
+
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  const submit = (event) => {
+    event.preventDefault()
+    if (!chosen) { setProblem(choices.length ? 'Pick an idea from the list.' : 'There’s no idea to link yet.'); return }
+    onSave(chosen.id)
+  }
+
   return (
-    <div className="drafts-idea">
-      <select aria-label={`Idea for ${story.title || story.slug}`} value={current?.id || ''} disabled={loading} onChange={(event) => onLink(story.slug, event.target.value)}>
-        <option value="">{loading ? 'Loading ideas…' : 'Not linked'}</option>
-        {blog.length > 0 && <optgroup label="Blog ideas">{blog.map((idea) => <option key={idea.id} value={idea.id}>{label(idea)}</option>)}</optgroup>}
-        {other.length > 0 && <optgroup label="Other ideas">{other.map((idea) => <option key={idea.id} value={idea.id}>{label(idea)}</option>)}</optgroup>}
-      </select>
-      {current && <a className="drafts-idea-link" href={`#planner/idea/${current.id}`}>Open idea{current.ref ? ` ${current.ref}` : ''}</a>}
+    <div className="dialog-backdrop">
+      <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="link-idea-title" onSubmit={submit}>
+        <div className="dialog-head">
+          <h2 id="link-idea-title">Link an idea</h2>
+          <button type="button" className="close" aria-label="Close without saving" onClick={onClose}>×</button>
+        </div>
+        <p>Which idea did “{title}” come from?</p>
+        {choices.length === 0 ? (
+          <p className="muted" role="status">Every article idea is already linked. Give an idea the Written article type or the Blog platform in the Content Planner, then link it here.</p>
+        ) : (
+          <label>Idea
+            <input type="text" list="link-idea-options" value={typed} placeholder="Type to search by name or IDEA number" autoFocus autoComplete="off"
+              onChange={(event) => { setTyped(event.target.value); setProblem('') }} />
+            <datalist id="link-idea-options">
+              {choices.map((idea) => <option key={idea.id} value={choiceLabel(idea)} />)}
+            </datalist>
+          </label>
+        )}
+        {problem && <p className="drafts-error" role="alert">{problem}</p>}
+        <div className="dialog-actions">
+          <button type="submit" className="button primary" disabled={choices.length === 0}>Save</button>
+        </div>
+      </form>
     </div>
   )
 }

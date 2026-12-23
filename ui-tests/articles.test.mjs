@@ -29,7 +29,7 @@ async function open(viewport, hash = '#articles') {
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
   await page.setViewport(viewport)
   await page.goto(`${studio.url}/${hash}`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.drafts-table')
+  await page.waitForSelector(hash.startsWith('#planner') ? '.idea-page' : '.drafts-table')
   return { page, errors }
 }
 const texts = (page, selector) => page.$$eval(selector, (nodes) => nodes.map((node) => node.textContent.trim()))
@@ -54,31 +54,73 @@ test('blog articles: the menu name, the title, drafts then published, Read draft
   assert.deepEqual(read[0], ['Read draft', 'https://drafts-preview.example/stories/bali-on-30-a-day/', '_blank'])
   assert.equal(await page.$eval('.drafts-table.published a.button', (a) => a.href), 'https://actuallyonmymind.com/stories/kyoto-all-nighter/')
 
-  // Link the published Kyoto story to the blog idea: blog ideas are listed first, and the link is saved on the idea.
-  const select = '.drafts-table.published select'
-  await page.waitForFunction((sel) => !document.querySelector(sel).disabled, {}, select)
-  assert.equal(await page.$eval(select, (node) => node.querySelector('optgroup').label), 'Blog ideas')
-  await page.select(select, 'blog')
-  await page.waitForSelector('.drafts-table.published .drafts-idea-link')
+  // Link the published Kyoto story to an idea. The dialog lists only article ideas that aren't linked yet.
+  await click(page, 'Link idea', '.drafts-table.published')
+  await page.waitForSelector('.dialog datalist')
+  const options = await page.$$eval('#link-idea-options option', (nodes) => nodes.map((node) => node.value))
+  assert.equal(options.length, 1) // only the blog idea: the reel, carousel and video ideas aren't articles
+  assert.match(options[0], /^IDEA-\d{3} · Japan rail pass: is it worth it\?$/)
+  // Clicking outside the box does nothing; the X closes it without saving.
+  await page.mouse.click(5, 5)
+  assert.ok(await page.$('.dialog'), 'still open after clicking outside')
+  await page.click('.dialog .close')
+  await page.waitForFunction(() => !document.querySelector('.dialog'))
+  assert.equal(await page.$('.drafts-table.published .drafts-idea-ref'), null)
+  // Save without picking says so; picking from the list and saving links it.
+  await click(page, 'Link idea', '.drafts-table.published')
+  await page.waitForSelector('.dialog input[list]')
+  await click(page, 'Save', '.dialog')
+  assert.match(await page.$eval('.dialog [role="alert"]', (node) => node.textContent), /Pick an idea from the list/)
+  await page.type('.dialog input[list]', options[0])
+  await click(page, 'Save', '.dialog')
+  await page.waitForFunction(() => !document.querySelector('.dialog'))
+  await page.waitForSelector('.drafts-table.published .drafts-idea-ref')
+  const ref = options[0].split(' · ')[0]
+  assert.deepEqual(await page.$eval('.drafts-table.published .drafts-idea-ref', (a) => [a.textContent, a.getAttribute('href'), a.target]), [ref, '#planner/idea/blog', '_blank'])
   await page.waitForFunction(() => !document.body.textContent.includes('Saving…'))
-  // Linking the same idea to a draft moves it: the published story is unlinked.
-  await page.select('.drafts-table:not(.published) select', 'blog')
-  await page.waitForFunction(() => !document.querySelector('.drafts-table.published .drafts-idea-link'))
-  await page.waitForFunction(() => !document.body.textContent.includes('Saving…'))
+  // That idea is no longer offered for another article.
+  await click(page, 'Link idea', '.drafts-table:not(.published)')
+  await page.waitForSelector('.dialog')
+  assert.match(await page.$eval('.dialog [role="status"]', (node) => node.textContent), /already linked/)
+  assert.equal(await page.$eval('.dialog button[type="submit"]', (node) => node.disabled), true)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('.dialog'))
+  // It's saved: still linked after a reload.
   await page.reload({ waitUntil: 'networkidle0' })
-  await page.waitForFunction(() => document.querySelector('.drafts-table:not(.published) select') && !document.querySelector('.drafts-table:not(.published) select').disabled)
-  assert.deepEqual(await page.$$eval('.drafts-table select', (nodes) => nodes.map((node) => node.value)), ['blog', '', ''])
-  assert.equal(await page.$eval('.drafts-idea-link', (a) => a.getAttribute('href')), '#planner/idea/blog')
-  // The idea page shows the linked article.
-  await page.goto(`${studio.url}/#planner/idea/blog`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.idea-article a')
-  assert.equal(await page.$eval('.idea-article a', (a) => [a.textContent, a.href].join(' ')), 'bali-on-30-a-day https://actuallyonmymind.com/stories/bali-on-30-a-day/')
+  await page.waitForSelector('.drafts-table.published .drafts-idea-ref')
+  assert.deepEqual(errors, [])
+})
+
+test('the idea page: no separate Blog article line, a Blog link that suggests unlinked published articles, and no shot list when footage isn\'t required', async () => {
+  const { page, errors } = await open(LAPTOP, '#planner/idea/blog')
+  await page.waitForSelector('.idea-page')
+  assert.equal(await page.$('.idea-article'), null)
+  // Mark the blog posted so its link can be filled, then pick the published article from the suggestions.
+  await page.select('select[aria-label="Blog status"]', 'posted')
+  await page.waitForSelector('#blog-article-urls option')
+  const offered = await page.$$eval('#blog-article-urls option', (nodes) => nodes.map((node) => [node.value, node.textContent]))
+  assert.ok(offered.some(([value]) => value === 'https://actuallyonmymind.com/stories/kyoto-all-nighter/'), JSON.stringify(offered))
+  // The link from Blog Articles (earlier test) already filled it in; clear it, which unlinks, then pick it again.
+  await setValue(page, 'input[aria-label="Blog link"]', '')
+  await setValue(page, 'input[aria-label="Blog link"]', 'https://actuallyonmymind.com/stories/kyoto-all-nighter/')
+  // Footage: the shot list shows until footage is "Not required".
+  const footage = await page.evaluateHandle(() => [...document.querySelectorAll('.idea-page label')].find((label) => label.firstChild.textContent.trim() === 'Footage status').querySelector('select'))
+  assert.ok(await page.evaluate(() => document.body.textContent.includes('Shot list')))
+  await footage.select('not-required')
+  assert.equal(await page.evaluate(() => document.body.textContent.includes('Shot list')), false)
+  await footage.select('filmed')
+  assert.ok(await page.evaluate(() => document.body.textContent.includes('Shot list')))
+  await footage.select('not-required')
+  await page.click('.idea-page button[type="submit"]')
+  // Wait until the database has it.
+  const stored = async () => (await studio.fake.sql("select data from studio_cards where data->>'id' = 'blog'")).rows[0]?.data
+  for (let i = 0; i < 50 && (await stored())?.article !== 'kyoto-all-nighter'; i += 1) await new Promise((resolve) => setTimeout(resolve, 100))
+  const card = await stored()
+  assert.deepEqual([card.article, card.footage, card.publications.blog.url], ['kyoto-all-nighter', 'not-required', 'https://actuallyonmymind.com/stories/kyoto-all-nighter/'])
+  // Saved: the Blog Articles page shows this idea's reference on the Kyoto story.
   await page.goto(`${studio.url}/#articles`, { waitUntil: 'networkidle0' })
-  await page.waitForFunction(() => document.querySelector('.drafts-table:not(.published) select') && !document.querySelector('.drafts-table:not(.published) select').disabled)
-  // Unlink again so the other tests start clean.
-  await page.select('.drafts-table:not(.published) select', '')
-  await page.waitForFunction(() => !document.querySelector('.drafts-idea-link'))
-  await page.waitForFunction(() => !document.body.textContent.includes('Saving…'))
+  await page.waitForSelector('.drafts-table.published .drafts-idea-ref')
+  assert.equal(await page.$eval('.drafts-table.published .drafts-idea-ref', (a) => a.getAttribute('href')), '#planner/idea/blog')
   assert.deepEqual(errors, [])
 })
 
@@ -103,7 +145,7 @@ test('drafts on a laptop: statuses, publish with the facts check, schedule, canc
   assert.deepEqual(await texts(page, '.drafts-table.published .drafts-slug'), ['kyoto-all-nighter'])
   assert.deepEqual(await texts(page, '.drafts-status'), ['Ready', 'Not ready'])
   assert.match(await row(page, 'where-to-stay'), /1 “To fill” mark left, 1 photo placeholder left/)
-  const blockedButtons = await page.evaluate(() => [...document.querySelectorAll('.drafts-table tbody tr')[1].querySelectorAll('button')].map((b) => b.disabled))
+  const blockedButtons = await page.evaluate(() => [...document.querySelectorAll('.drafts-table tbody tr')[1].querySelectorAll('.drafts-actions button')].filter((b) => ['Publish now', 'Schedule'].includes(b.textContent)).map((b) => b.disabled))
   assert.deepEqual(blockedButtons, [true, true])
 
   // Schedule: the facts box is required, then it's scheduled and still a draft.
