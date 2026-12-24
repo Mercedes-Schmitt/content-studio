@@ -7,6 +7,7 @@ import { IDEA_FIELDS, GROUPS, PROTECTED_FIELDS, SUMMARY_FIELDS } from '../server
 import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, URL_MAX } from '../shared/publishing.mjs'
 import { PLATFORMS } from '../shared/plannerFields.mjs'
 import { METRICS, NOTES_MAX, RATES, SOURCES } from '../shared/analytics.mjs'
+import { BATCH_MAX } from '../server/api/analytics.mjs'
 const PLATFORM_IDS = PLATFORMS.map((p) => p.id)
 const PUBLICATION_STATUS_IDS = PUBLICATION_STATUSES.map((s) => s.id)
 import { LIST_PARAMS, MAX_BATCH, MAX_PAGE_SIZE, PAGE_SIZE } from '../server/api/ideas.mjs'
@@ -228,7 +229,7 @@ export function buildSpec() {
         'Optional text fields left empty are omitted from list summaries and null in full ideas.',
         'An idea can be for any number of platforms (platforms: a list of ids, e.g. ["tiktok", "blog"]); it is still one idea with one phase, post date, caption, script and shot list. The older single "platform" field is still accepted on writes (deprecated) and never removes a platform.',
         'Each platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.',
-        'Performance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea\'s other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Deleting a snapshot is done on the website.',
+        'Performance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea\'s other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Several snapshots across ideas can be recorded together with POST /api/v1/analytics/snapshots (one preview and approval, all or nothing). Deleting a snapshot is done on the website.',
         'Blog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata).',
       ].join('\n\n'),
     },
@@ -303,6 +304,32 @@ export function buildSpec() {
           },
         },
       },
+      '/api/v1/analytics/snapshots': {
+        post: {
+          operationId: 'recordAnalyticsBatch', summary: 'Record several analytics snapshots across ideas at once. Preview first, then commit.',
+          description: `Up to ${BATCH_MAX} new snapshots, for any mix of ideas and platforms, in one preview and one approval. Each entry names its idea (id or reference) and is checked exactly like a single snapshot (recordAnalyticsSnapshot), in order. All or nothing: if any entry has a problem, nothing is recorded and every problem is listed by entry (snapshots[2].metrics.views and so on); fix or exclude those entries and preview again. Metrics left out are not recorded, never zero. Each snapshot keeps its own captured_at, so past readings can be entered later with their real capture times. Earlier snapshots are never changed.`,
+          parameters: [idempotencyHeader(true)],
+          requestBody: { required: true, content: { 'application/json': { schema: {
+            type: 'object', additionalProperties: false, required: ['snapshots'],
+            properties: {
+              snapshots: {
+                type: 'array', minItems: 1, maxItems: BATCH_MAX,
+                items: {
+                  type: 'object', additionalProperties: false, required: ['idea', 'platform', 'captured_at'],
+                  properties: { idea: { type: 'string', description: 'The idea\'s internal id or its reference (IDEA-012).' }, platform: { type: 'string', enum: PLATFORM_IDS }, captured_at: CAPTURED_AT, source: { ...SOURCE, default: 'manual' }, metrics: METRICS_INPUT, notes: { type: ['string', 'null'], maxLength: NOTES_MAX, description: 'Qualitative notes about how it performed.' } },
+                },
+              },
+              exclude: { type: 'array', items: { type: 'string' }, description: 'When committing: change_id values from the preview to leave out.' },
+              ...ANALYTICS_CONTROL,
+            },
+          } } } },
+          responses: {
+            200: json({ oneOf: [ref('AnalyticsBatchPreview'), ref('AnalyticsBatchCommit')] }, 'A preview, or a replayed commit (same Idempotency-Key).'),
+            201: json(ref('AnalyticsBatchCommit'), 'Recorded.'),
+            ...errors(400, 401, 403, 409, 413, 429, 500, 503),
+          },
+        },
+      },
       '/api/v1/content-ideas/{id}/analytics/{snapshot_id}': {
         parameters: [
           { name: 'id', in: 'path', required: true, description: 'The internal id or the reference (IDEA-012).', schema: { type: 'string' } },
@@ -333,7 +360,7 @@ export function buildSpec() {
     },
     components: {
       securitySchemes: { integrationToken: { type: 'http', scheme: 'bearer', description: 'An integration token (csk_...). Read-only tokens can call GET endpoints only.' } },
-      responses: Object.fromEntries([[400, 'Invalid request (details lists each field).'], [401, 'Missing, wrong, expired or revoked credential.'], [403, 'The credential can only read.'], [404, 'No such idea.'], [409, 'Duplicate, version, idempotency or analytics conflict (analytics_conflict, analytics_not_allowed, duplicate_snapshot).'], [413, 'Request too large.'], [429, 'Too many requests.'], [500, 'Unexpected server error.'], [503, 'Not set up or temporarily unavailable.']]
+      responses: Object.fromEntries([[400, 'Invalid request (details lists each field).'], [401, 'Missing, wrong, expired or revoked credential.'], [403, 'The credential can only read.'], [404, 'No such idea.'], [409, 'Duplicate, version, idempotency or analytics conflict (analytics_conflict, analytics_not_allowed, duplicate_snapshot, batch_refused).'], [413, 'Request too large.'], [429, 'Too many requests.'], [500, 'Unexpected server error.'], [503, 'Not set up or temporarily unavailable.']]
         .map(([code, description]) => [`E${code}`, json(ref('Error'), description)])),
       schemas: {
         Error: { type: 'object', additionalProperties: false, required: ['error'], properties: { error: { type: 'object', additionalProperties: false, required: ['code', 'message'], properties: {
@@ -417,6 +444,23 @@ export function buildSpec() {
         AnalyticsCommit: {
           type: 'object', additionalProperties: false, required: ['mode', 'id', 'ref', 'version', 'snapshot'],
           properties: { mode: { const: 'commit' }, id: { type: 'string' }, ref: { type: ['string', 'null'] }, version: { type: 'integer' }, snapshot: ref('AnalyticsSnapshot'), changed_fields: { type: 'array', items: { type: 'string' } }, unchanged: { type: 'boolean' }, replayed: { type: 'boolean' } },
+        },
+        AnalyticsBatchPreview: {
+          type: 'object', additionalProperties: false, required: ['mode', 'preview_token', 'expires_at', 'snapshots', 'ideas', 'next_step'],
+          properties: {
+            mode: { const: 'preview' }, preview_token: { type: 'string' }, expires_at: { type: 'string', format: 'date-time' },
+            snapshots: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['change_id', 'id', 'ref', 'title', 'platform', 'proposed', 'existing_snapshots'], properties: { change_id: { type: 'string', description: 'The entry\'s position in the request, as text. Use it in exclude.' }, id: { type: 'string' }, ref: { type: ['string', 'null'] }, title: { type: 'string' }, platform: { type: 'string' }, proposed: ref('AnalyticsSnapshot'), existing_snapshots: { type: 'integer', description: 'Snapshots this platform already had before this batch.' } } } },
+            ideas: { type: 'integer', description: 'How many different ideas the batch touches.' },
+            next_step: { type: 'string' },
+          },
+        },
+        AnalyticsBatchCommit: {
+          type: 'object', additionalProperties: false, required: ['mode', 'recorded'],
+          properties: {
+            mode: { const: 'commit' },
+            recorded: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['change_id', 'id', 'ref', 'version', 'snapshot'], properties: { change_id: { type: 'string' }, id: { type: 'string' }, ref: { type: ['string', 'null'] }, version: { type: ['integer', 'null'] }, snapshot: ref('AnalyticsSnapshot') } } },
+            excluded: { type: 'array', items: { type: 'string' } }, replayed: { type: 'boolean' },
+          },
         },
         SeriesPreview: {
           type: 'object', additionalProperties: false, required: ['mode'],

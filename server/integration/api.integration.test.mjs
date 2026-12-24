@@ -950,3 +950,63 @@ test('blog article link: set on the website, shown to the API (read-only), and k
   assert.equal(refused.status, 400)
   assert.equal((await site('/api/planner')).body.cards.find((c) => c.ref === ref).article, 'how-i-save-hundreds-on-accommodation')
 })
+
+test('analytics batch: several ideas and platforms in one preview and approval, all or nothing, partial metrics, history kept, retries replay', async () => {
+  const { approve, call, tokens } = await setup()
+  const market = await postedIdea(approve) // TikTok posted 2026-12-15; Instagram Reel not posted
+  const second = await approve('/api/v1/content-ideas', 'POST', {
+    title: 'Hawker centre ordering guide', platforms: ['ig-post', 'tiktok'], phase: 'production',
+    publications: [{ platform: 'ig-post', status: 'posted', published_date: '2026-12-10' }, { platform: 'tiktok', status: 'posted', published_date: '2026-12-11' }],
+  })
+  const guide = second.commit.body.created[0].ref
+  const url = '/api/v1/analytics/snapshots'
+  const entries = [
+    { idea: market, platform: 'tiktok', captured_at: '2026-12-16T21:15', source: 'screenshot', metrics: { views: 4200, likes: 310 } }, // partial
+    { idea: market, platform: 'tiktok', captured_at: '2026-12-19T14:00', metrics: { views: 18250, likes: 1204, comments: 61 } }, // a later reading of the same post
+    { idea: guide, platform: 'ig-post', captured_at: '2026-12-12T09:00', metrics: { views: 900 }, notes: 'Entered from an old screenshot' },
+    { idea: guide.toLowerCase(), platform: 'tiktok', captured_at: '2026-12-20T08:00', metrics: { views: 3100, shares: 40 } },
+  ]
+
+  // Preview: every entry, with its idea and what's there already; nothing saved yet.
+  const preview = await call(url, { method: 'POST', body: { snapshots: entries } })
+  assert.equal(preview.status, 200)
+  conforms(url, 'post', 200, preview.body)
+  assert.deepEqual(preview.body.snapshots.map((s) => [s.change_id, s.ref, s.platform, s.proposed.captured_at]), [['0', market, 'tiktok', '2026-12-16T21:15'], ['1', market, 'tiktok', '2026-12-19T14:00'], ['2', guide, 'ig-post', '2026-12-12T09:00'], ['3', guide, 'tiktok', '2026-12-20T08:00']])
+  assert.equal(preview.body.ideas, 2)
+  assert.equal(preview.body.snapshots[0].proposed.metrics.comments, null) // not sent: null, never 0
+  assert.equal((await call(`/api/v1/content-ideas/${market}/analytics?platform=tiktok`)).body.platforms[0].snapshot_count, 0)
+
+  // All or nothing: one bad entry refuses the batch, with each problem listed by entry.
+  const refused = await call(url, { method: 'POST', body: { snapshots: [...entries, { idea: market, platform: 'ig-reel', captured_at: '2026-12-20T09:00', metrics: { views: 5 } }, { idea: 'IDEA-999', platform: 'tiktok', captured_at: '2026-12-20T09:00' }, { idea: guide, platform: 'tiktok', captured_at: 'yesterday', metrics: { views: -3 } }] } })
+  assert.equal(refused.status, 400)
+  assert.deepEqual(refused.body.error.details.map((d) => [d.field, d.code]), [['snapshots[4].platform', 'not_posted'], ['snapshots[5].idea', 'not_found'], ['snapshots[6].captured_at', 'invalid_date'], ['snapshots[6].metrics.views', 'invalid_value']])
+  // Two entries for the same post at the same moment: refused like a single duplicate.
+  const twice = await call(url, { method: 'POST', body: { snapshots: [entries[0], { ...entries[0], metrics: { views: 4300 } }] } })
+  assert.deepEqual([twice.status, twice.body.error.code, twice.body.error.details[0].field], [409, 'batch_refused', 'snapshots[1].captured_at'])
+
+  // Commit needs approval and an Idempotency-Key; leave one entry out with exclude.
+  const commitBody = { snapshots: entries, mode: 'commit', preview_token: preview.body.preview_token, user_approved: true, exclude: ['3'] }
+  assert.equal((await call(url, { method: 'POST', body: { ...commitBody, user_approved: undefined }, headers: { 'Idempotency-Key': 'batch-y' } })).body.error.code, 'approval_required')
+  assert.equal((await call(url, { method: 'POST', body: commitBody })).body.error.code, 'idempotency_key_required')
+  assert.equal((await call(url, { method: 'POST', body: { ...commitBody, exclude: ['9'] }, headers: { 'Idempotency-Key': 'batch-x' } })).body.error.code, 'invalid_request')
+  const done = await call(url, { method: 'POST', body: commitBody, headers: { 'Idempotency-Key': 'batch-1' } })
+  assert.equal(done.status, 201)
+  conforms(url, 'post', 201, done.body)
+  assert.deepEqual(done.body.recorded.map((r) => [r.change_id, r.ref, r.snapshot.platform, r.snapshot.captured_at]), [['0', market, 'tiktok', '2026-12-16T21:15'], ['1', market, 'tiktok', '2026-12-19T14:00'], ['2', guide, 'ig-post', '2026-12-12T09:00']])
+  assert.deepEqual(done.body.excluded, ['3'])
+
+  // History kept with the real capture times, latest first; the excluded one isn't there.
+  const tiktok = (await call(`/api/v1/content-ideas/${market}/analytics?platform=tiktok`)).body.platforms[0]
+  assert.deepEqual(tiktok.snapshots.map((s) => [s.captured_at, s.metrics.views, s.metrics.comments]), [['2026-12-19T14:00', 18250, 61], ['2026-12-16T21:15', 4200, null]])
+  assert.equal((await call(`/api/v1/content-ideas/${guide}/analytics?platform=tiktok`)).body.platforms[0].snapshot_count, 0)
+  assert.equal((await call(`/api/v1/content-ideas/${guide}/analytics?platform=ig-post`)).body.platforms[0].snapshots[0].notes, 'Entered from an old screenshot')
+
+  // A retry with the same key returns what was recorded and adds nothing.
+  const retry = await call(url, { method: 'POST', body: commitBody, headers: { 'Idempotency-Key': 'batch-1' } })
+  assert.deepEqual([retry.status, retry.body.replayed, retry.body.recorded.length], [200, true, 3])
+  assert.equal((await call(`/api/v1/content-ideas/${market}/analytics?platform=tiktok`)).body.platforms[0].snapshot_count, 2)
+
+  // A read-only credential can read but not record.
+  const readOnly = await call(url, { method: 'POST', body: { snapshots: [entries[3]] }, token: tokens.read })
+  assert.equal(readOnly.status, 403)
+})
