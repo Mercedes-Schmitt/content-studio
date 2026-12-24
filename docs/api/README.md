@@ -19,6 +19,7 @@ create and develop them. Content Studio stays the single source of truth: the AP
 | GET | `/content-ideas/{id}/analytics` | Performance snapshots per platform, latest first, and whether more can be added |
 | POST | `/content-ideas/{id}/analytics` | Record a new snapshot for one platform (preview, then commit) |
 | PATCH | `/content-ideas/{id}/analytics/{snapshot_id}` | Correct a snapshot (preview, then commit) |
+| POST | `/backlog/rank` | Move one or more ideas to positions in the backlog (preview the new order, then commit) |
 | POST | `/analytics/snapshots` | Record several snapshots across ideas at once (one preview and approval, all or nothing) |
 | GET | `/content-metadata` | Allowed values, limits, your series and the destinations you've used |
 | POST | `/series` | Create a series, or get the existing one with that name (preview, then commit) |
@@ -128,6 +129,11 @@ Content-Type: application/json
   never add them up. Recording analytics never changes the idea's other fields and doesn't need `expected_version`.
 - Publishing changes that would leave analytics invalid (unposting a platform, a published date after its earliest
   snapshot, removing the platform) are refused with 409 `analytics_conflict`. Delete the snapshots on the website first.
+- Backlog ranking: `POST /backlog/rank` with `{ "moves": [{ "idea": "IDEA-012", "position": 1 }, ...] }` puts each idea at
+  an exact position (1 = top) in the active backlog: ideas not yet posted on all their platforms. Fully posted ideas
+  aren't ranked (their `rank` is null) and can't be moved. Other ideas keep their relative order and shift around the
+  moved ones. The preview returns the whole new order; a commit after someone else reordered is refused with 409
+  `version_conflict` (preview again). Only `rank` changes.
 - Batches: `POST /analytics/snapshots` with `{ "snapshots": [{ "idea": "IDEA-012", "platform": "tiktok", "captured_at":
   "2026-12-20T14:30", "metrics": { "views": 1200 } }, ...] }` records up to 50 snapshots, for any ideas and platforms, in
   one preview and one approval. Each entry is checked like a single snapshot, in order (so two entries can't record the

@@ -8,6 +8,7 @@ import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, URL_MAX } from '../sha
 import { PLATFORMS } from '../shared/plannerFields.mjs'
 import { METRICS, NOTES_MAX, RATES, SOURCES } from '../shared/analytics.mjs'
 import { BATCH_MAX } from '../server/api/analytics.mjs'
+import { MOVES_MAX } from '../server/api/backlog.mjs'
 const PLATFORM_IDS = PLATFORMS.map((p) => p.id)
 const PUBLICATION_STATUS_IDS = PUBLICATION_STATUSES.map((s) => s.id)
 import { LIST_PARAMS, MAX_BATCH, MAX_PAGE_SIZE, PAGE_SIZE } from '../server/api/ideas.mjs'
@@ -152,7 +153,7 @@ const summaryProperties = () => {
     else if (name === 'created_at' || name === 'updated_at') out[name] = { type: 'string', format: 'date-time' }
     else if (name === 'version') out[name] = { type: ['integer', 'null'] }
     else if (name === 'publication_status') out[name] = IDEA_PUBLICATION_STATUS
-    else if (name === 'rank') out[name] = { type: ['integer', 'null'], description: 'Position in your backlog (1 = top), as shown on the website. Changes when ideas are re-ranked; use ref to refer to an idea permanently.' }
+    else if (name === 'rank') out[name] = { type: ['integer', 'null'], description: 'Position in your active backlog (1 = top), as shown on the website. Null for an idea posted on all its platforms: posted ideas aren\'t ranked. Changes when ideas are re-ranked (POST /api/v1/backlog/rank); use ref to refer to an idea permanently.' }
     else out[name] = { type: 'boolean' }
   }
   return out
@@ -304,6 +305,21 @@ export function buildSpec() {
           },
         },
       },
+      '/api/v1/backlog/rank': {
+        post: {
+          operationId: 'rerankBacklog', summary: 'Move one or more ideas to positions in the backlog. Preview the new order first, then commit.',
+          description: `Each move puts an idea (id or reference) at an exact position in the active backlog: 1 is the top. The backlog is every idea not yet posted on all its platforms (partly posted ideas are in it; fully posted ones are not, and can't be moved: 409 not_in_backlog). Up to ${MOVES_MAX} moves at once, each idea and each position once. Moved ideas land exactly where asked; every other idea keeps its relative order and shifts around them. The preview returns the whole new order (order, with each idea's previous_position); nothing changes until the person approves and you commit. If the backlog is reordered after the preview, the commit is refused (409 version_conflict): preview again. Only rank changes; no other field is touched.`,
+          parameters: [idempotencyHeader(false)],
+          requestBody: { required: true, content: { 'application/json': { schema: {
+            type: 'object', additionalProperties: false, required: ['moves'],
+            properties: {
+              moves: { type: 'array', minItems: 1, maxItems: MOVES_MAX, items: { type: 'object', additionalProperties: false, required: ['idea', 'position'], properties: { idea: { type: 'string', description: 'The idea\'s internal id or its reference (IDEA-012).' }, position: { type: 'integer', minimum: 1, description: 'Where it goes: 1 = top of the backlog. At most the number of ideas in the backlog.' } } } },
+              ...ANALYTICS_CONTROL,
+            },
+          } } } },
+          responses: { 200: json({ oneOf: [ref('BacklogRankPreview'), ref('BacklogRankCommit')] }), ...errors(400, 401, 403, 409, 413, 429, 500, 503) },
+        },
+      },
       '/api/v1/analytics/snapshots': {
         post: {
           operationId: 'recordAnalyticsBatch', summary: 'Record several analytics snapshots across ideas at once. Preview first, then commit.',
@@ -371,7 +387,7 @@ export function buildSpec() {
         IdeaList: { type: 'object', additionalProperties: false, required: ['items', 'next_cursor'], properties: { items: { type: 'array', items: ref('IdeaSummary') }, next_cursor: { type: ['string', 'null'] }, total: { type: 'integer' } } },
         IdeaDetail: {
           type: 'object', additionalProperties: false, required: ['id', 'ref', 'rank', 'version', 'created_at', 'updated_at'],
-          properties: { id: { type: 'string' }, ref: { type: ['string', 'null'] }, rank: { type: ['integer', 'null'], description: 'Position in the backlog (1 = top).' }, version: { type: 'integer' }, created_at: { type: 'string', format: 'date-time' }, updated_at: { type: 'string', format: 'date-time' }, ...Object.fromEntries(GROUPS.map((group) => [group, groupSchema(group)])) },
+          properties: { id: { type: 'string' }, ref: { type: ['string', 'null'] }, rank: { type: ['integer', 'null'], description: 'Position in the active backlog (1 = top); null once posted on all its platforms.' }, version: { type: 'integer' }, created_at: { type: 'string', format: 'date-time' }, updated_at: { type: 'string', format: 'date-time' }, ...Object.fromEntries(GROUPS.map((group) => [group, groupSchema(group)])) },
         },
         Change: changeSchema,
         CreatePreview: {
@@ -444,6 +460,27 @@ export function buildSpec() {
         AnalyticsCommit: {
           type: 'object', additionalProperties: false, required: ['mode', 'id', 'ref', 'version', 'snapshot'],
           properties: { mode: { const: 'commit' }, id: { type: 'string' }, ref: { type: ['string', 'null'] }, version: { type: 'integer' }, snapshot: ref('AnalyticsSnapshot'), changed_fields: { type: 'array', items: { type: 'string' } }, unchanged: { type: 'boolean' }, replayed: { type: 'boolean' } },
+        },
+        BacklogRankPreview: {
+          type: 'object', additionalProperties: false, required: ['mode', 'moves', 'order'],
+          properties: {
+            mode: { const: 'preview' }, preview_token: { type: 'string', description: 'Absent when nothing would change.' }, expires_at: { type: 'string', format: 'date-time' },
+            moves: { type: 'array', items: ref('BacklogMove') }, renumbered: { type: 'integer', description: 'How many ideas get a new rank number behind the scenes (usually just the moved ones).' },
+            order: { type: 'array', items: ref('BacklogPosition'), description: 'The whole backlog in its new order.' },
+            message: { type: 'string' }, next_step: { type: 'string' },
+          },
+        },
+        BacklogRankCommit: {
+          type: 'object', additionalProperties: false, required: ['mode', 'moves', 'order', 'renumbered'],
+          properties: { mode: { const: 'commit' }, moves: { type: 'array', items: ref('BacklogMove') }, renumbered: { type: 'integer' }, order: { type: 'array', items: ref('BacklogPosition') }, unchanged: { type: 'boolean' }, replayed: { type: 'boolean' } },
+        },
+        BacklogMove: {
+          type: 'object', additionalProperties: false, required: ['id', 'ref', 'title', 'from', 'to'],
+          properties: { id: { type: 'string' }, ref: { type: ['string', 'null'] }, title: { type: 'string' }, from: { type: 'integer', description: 'Position before.' }, to: { type: 'integer', description: 'Position after.' } },
+        },
+        BacklogPosition: {
+          type: 'object', additionalProperties: false, required: ['position', 'id', 'ref', 'title', 'previous_position', 'moved'],
+          properties: { position: { type: 'integer' }, id: { type: 'string' }, ref: { type: ['string', 'null'] }, title: { type: 'string' }, previous_position: { type: 'integer' }, moved: { type: 'boolean', description: 'True for the ideas this request moves; the rest only shift.' } },
         },
         AnalyticsBatchPreview: {
           type: 'object', additionalProperties: false, required: ['mode', 'preview_token', 'expires_at', 'snapshots', 'ideas', 'next_step'],

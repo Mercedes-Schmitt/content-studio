@@ -205,7 +205,9 @@ function IdeaRow({ card, rank, canDrag, dragging, line, onHandleDown, onHandleKe
   const lifted = dragging !== null
   return (
     <li className={`idea-card${lifted ? ' lifted' : ''}${line ? ` drop-${line}` : ''}`} style={lifted ? { transform: `translateY(${dragging}px)` } : undefined}>
-      {canDrag && (
+      {/* Posted ideas aren't in the backlog ranking: no number, and nothing to drag. */}
+      {canDrag && rank === undefined && <span className="drag-handle drag-spacer" aria-hidden="true" />}
+      {canDrag && rank !== undefined && (
         <button
           type="button"
           className="drag-handle"
@@ -218,7 +220,9 @@ function IdeaRow({ card, rank, canDrag, dragging, line, onHandleDown, onHandleKe
         </button>
       )}
       <button type="button" className="idea-open" onClick={() => onOpen(card)}>
-        <span className="idea-rank" aria-label={`Rank ${rank}`}>#{rank}</span>
+        {rank !== undefined
+          ? <span className="idea-rank" aria-label={`Rank ${rank}`}>#{rank}</span>
+          : <span className="idea-rank posted" aria-label="Posted, not ranked">✓</span>}
         <span className="idea-main">
           <span className="idea-title">
             <strong>{card.title}</strong>

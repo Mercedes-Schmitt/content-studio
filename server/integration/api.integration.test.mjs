@@ -758,7 +758,8 @@ test('migration: posted ideas saved before per-platform publishing keep everythi
   const get = async (ref) => (await call(`/api/v1/content-ideas/${ref}`)).body
   const single = await get('IDEA-001')
   assert.deepEqual(single.publishing.publications, [{ platform: 'ig-reel', status: 'posted', published_date: '2026-11-30', url: null, date_verified: false, analytics_snapshots: 0 }])
-  assert.deepEqual([single.creative.caption, single.rank, single.publishing.platforms, single.publishing.target_post_date], ['Keep', 1, ['ig-reel'], '2026-11-30'])
+  // Posted on all its platforms: out of the backlog ranking, so no rank #.
+  assert.deepEqual([single.creative.caption, single.rank, single.publishing.platforms, single.publishing.target_post_date], ['Keep', null, ['ig-reel'], '2026-11-30'])
   const multi = await get('IDEA-002')
   assert.deepEqual(multi.publishing.publications.map((item) => [item.platform, item.status, item.published_date]), [['tiktok', 'posted', null], ['blog', 'posted', null]])
   assert.equal((await get('IDEA-003')).publishing.publications[0].published_date, null)
@@ -1009,4 +1010,63 @@ test('analytics batch: several ideas and platforms in one preview and approval, 
   // A read-only credential can read but not record.
   const readOnly = await call(url, { method: 'POST', body: { snapshots: [entries[3]] }, token: tokens.read })
   assert.equal(readOnly.status, 403)
+})
+
+test('backlog ranking: move one or several ideas with a preview of the whole new order; posted ideas are not ranked; a stale preview is refused', async () => {
+  const { approve, call, site, tokens } = await setup()
+  const created = await approve('/api/v1/content-ideas', 'POST', { ideas: ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'].map((title) => ({ title, platforms: ['tiktok'] })) })
+  const [A, B, C, D, E] = created.commit.body.created.map((item) => item.ref)
+  const done = await approve('/api/v1/content-ideas', 'POST', { title: 'Already posted', platforms: ['tiktok'], publications: [{ platform: 'tiktok', status: 'posted', published_date: '2026-12-10' }] })
+  const P = done.commit.body.created[0].ref
+  const ranked = async () => (await call('/api/v1/content-ideas?sort=rank')).body.items.filter((item) => Number.isInteger(item.rank)).map((item) => item.ref) // lists leave empty fields out: posted ideas have no rank
+  assert.deepEqual(await ranked(), [A, B, C, D, E])
+  assert.equal((await call(`/api/v1/content-ideas/${P}`)).body.rank, null) // posted: not in the backlog ranking
+
+  // Preview: the whole new order, with where each idea was; nothing saved yet.
+  const url = '/api/v1/backlog/rank'
+  const moves = [{ idea: E, position: 1 }, { idea: A, position: 3 }]
+  const preview = await call(url, { method: 'POST', body: { moves } })
+  assert.equal(preview.status, 200)
+  conforms(url, 'post', 200, preview.body)
+  assert.deepEqual(preview.body.order.map((o) => [o.position, o.ref, o.previous_position, o.moved]), [[1, E, 5, true], [2, B, 2, false], [3, A, 1, true], [4, C, 3, false], [5, D, 4, false]])
+  assert.deepEqual(preview.body.moves.map((m) => [m.ref, m.from, m.to]), [[E, 5, 1], [A, 1, 3]])
+  assert.deepEqual(await ranked(), [A, B, C, D, E])
+
+  // Problems are listed by move: a posted idea (409 when that's the only problem), duplicates, out of range.
+  const postedMove = await call(url, { method: 'POST', body: { moves: [{ idea: P, position: 1 }] } })
+  assert.deepEqual([postedMove.status, postedMove.body.error.code, postedMove.body.error.details[0].code], [409, 'not_in_backlog', 'not_in_backlog'])
+  const bad = await call(url, { method: 'POST', body: { moves: [{ idea: A, position: 1 }, { idea: A, position: 2 }, { idea: B, position: 1 }, { idea: C, position: 6 }, { idea: 'IDEA-999', position: 2 }] } })
+  assert.equal(bad.status, 400)
+  assert.deepEqual(bad.body.error.details.map((d) => [d.field, d.code]), [['moves[1].idea', 'duplicate'], ['moves[2].position', 'duplicate'], ['moves[3].position', 'invalid_value'], ['moves[4].idea', 'not_found'], ['moves[4].position', 'duplicate']])
+  const same = await call(url, { method: 'POST', body: { moves: [{ idea: C, position: 3 }] } })
+  assert.deepEqual([same.status, same.body.preview_token, same.body.message], [200, undefined, 'Nothing would change: those ideas are already in those positions.'])
+
+  // Commit needs approval; then the API and the website agree on the new order, with no duplicate ranks.
+  const commitBody = { moves, mode: 'commit', preview_token: preview.body.preview_token, user_approved: true }
+  assert.equal((await call(url, { method: 'POST', body: { ...commitBody, user_approved: undefined } })).body.error.code, 'approval_required')
+  const committed = await call(url, { method: 'POST', body: commitBody, headers: { 'Idempotency-Key': 'rank-1' } })
+  assert.equal(committed.status, 200)
+  conforms(url, 'post', 200, committed.body)
+  assert.deepEqual(await ranked(), [E, B, A, C, D])
+  const cards = (await site('/api/planner')).body.cards.filter((c) => c.kind === 'content' && c.phase !== 'posted')
+  assert.equal(new Set(cards.map((c) => c.rank)).size, cards.length)
+  // Only rank changed on the moved ideas.
+  const alpha = (await call(`/api/v1/content-ideas/${A}`)).body
+  assert.deepEqual([alpha.concept.title, alpha.publishing.platforms], ['Alpha', ['tiktok']])
+
+  // A retry of the commit that went through says it's already done, and changes nothing.
+  const retry = await call(url, { method: 'POST', body: commitBody, headers: { 'Idempotency-Key': 'rank-1' } })
+  assert.deepEqual([retry.status, retry.body.replayed, retry.body.unchanged], [200, true, true])
+  assert.deepEqual(await ranked(), [E, B, A, C, D])
+  // A preview made before someone else reordered is refused at commit: preview again.
+  const later = await call(url, { method: 'POST', body: { moves: [{ idea: C, position: 1 }] } })
+  const other = await approve(url, 'POST', { moves: [{ idea: D, position: 2 }] }, { idem: null })
+  assert.equal(other.commit.status, 200)
+  assert.deepEqual(await ranked(), [E, D, B, A, C])
+  const stale = await call(url, { method: 'POST', body: { moves: [{ idea: C, position: 1 }], mode: 'commit', preview_token: later.body.preview_token, user_approved: true } })
+  assert.deepEqual([stale.status, stale.body.error.code], [409, 'version_conflict'])
+  assert.deepEqual(await ranked(), [E, D, B, A, C])
+
+  // A read-only credential can't rerank.
+  assert.equal((await call(url, { method: 'POST', body: { moves: [{ idea: D, position: 1 }] }, token: tokens.read })).status, 403)
 })

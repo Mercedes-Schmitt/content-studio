@@ -8,6 +8,7 @@ import { localToday } from '../../shared/dates.mjs'
 import { ApiError, IDEA_FIELDS, detail, dupKey, metadataValues, summary } from './fields.mjs'
 import { findIdea, ideasOf, listIdeas, parseListQuery, planCreate, planSeries, planUpdate, seriesOfRows, toRows } from './ideas.mjs'
 import { modeOf, operationOf, sha256, signPreview, verifyCommit } from './preview.mjs'
+import { backlogSignature, planRerank } from './backlog.mjs'
 import { findSnapshot, parseAnalyticsQuery, planAnalyticsBatch, planAnalyticsCreate, planAnalyticsUpdate, platformAnalyticsOut, snapshotOut } from './analytics.mjs'
 import { snapshotCount } from '../../shared/analytics.mjs'
 
@@ -134,10 +135,12 @@ export async function handleApi(request, env = {}, deps = {}) {
     // ---- Writes: always preview first, then commit with the person's approval ----
     // Several snapshots across ideas at once: POST /api/v1/analytics/snapshots.
     const batch = path === '/api/v1/analytics/snapshots'
-    const writes = (method === 'POST' && (path === '/api/v1/content-ideas' || path === '/api/v1/series' || batch)) || (method === 'PATCH' && one)
+    // Moving ideas in the backlog: POST /api/v1/backlog/rank.
+    const rerankPath = path === '/api/v1/backlog/rank'
+    const writes = (method === 'POST' && (path === '/api/v1/content-ideas' || path === '/api/v1/series' || batch || rerankPath)) || (method === 'PATCH' && one)
       || (analytics && ((method === 'POST' && !analytics[2]) || (method === 'PATCH' && analytics[2])))
     if (!writes) {
-      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || one || analytics || batch
+      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || one || analytics || batch || rerankPath
       throw new ApiError(known ? 405 : 404, known ? 'method_not_allowed' : 'not_found', known ? 'That method isn’t supported here.' : 'Unknown endpoint.')
     }
     const secret = env.STUDIO_API_PREVIEW_SECRET
@@ -192,6 +195,38 @@ export async function handleApi(request, env = {}, deps = {}) {
       const result = await db.write('create_series', [{ op: 'series', card: plan.card, fields: ['name'] }], { key: idemKey, hash: await sha256(operation) })
       const item = result.result[0]
       return reply(item.existing || result.replayed ? 200 : 201, { mode: 'commit', series: { id: item.id, name: plan.card.title }, ...(item.existing && { existing: true }), ...(result.replayed && { replayed: true }) })
+    }
+
+    // Reranking the backlog: the whole new order is shown before anything is saved. The preview is tied to the backlog
+    // as it was, so a commit after someone reordered (on the website or here) is refused instead of guessing.
+    if (rerankPath) {
+      const operation = operationOf('POST', 'backlog/rank', body)
+      const signature = backlogSignature(rows)
+      const plan = planRerank(body, rows)
+      const movedOut = plan.moves.map((m) => ({ id: m.row.card.id, ref: m.row.ref, title: m.row.card.title, from: m.from, to: m.to }))
+      const orderOut = plan.order.map((item) => ({ position: item.position, id: item.row.card.id, ref: item.row.ref, title: item.row.card.title, previous_position: item.previous, moved: item.moved }))
+      if (mode === 'preview') {
+        if (!plan.result.changed.length) return reply(200, { mode: 'preview', moves: movedOut, order: orderOut, message: 'Nothing would change: those ideas are already in those positions.' })
+        const preview = await signPreview(secret, { credentialId: who.credential_id, operation, version: signature, now: nowMs })
+        return reply(200, {
+          mode: 'preview', preview_token: preview.token, expires_at: preview.expiresAt, moves: movedOut, renumbered: plan.result.changed.length, order: orderOut,
+          next_step: 'Show the new order to the person. If they approve, send the same request with "mode": "commit", this preview_token and "user_approved": true.',
+        })
+      }
+      try {
+        await verifyCommit(secret, body, { credentialId: who.credential_id, operation, version: signature, now: nowMs })
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.code !== 'version_conflict') throw error
+        // The token is genuine and for this request, but the backlog has changed. If the moves are already in place
+        // (a retry of a commit that went through), say so; otherwise someone reordered since the preview.
+        if (!plan.result.changed.length) return reply(200, { mode: 'commit', moves: movedOut, order: orderOut, renumbered: 0, unchanged: true, replayed: true })
+        throw new ApiError(409, 'version_conflict', 'The backlog was reordered after the preview. Preview the moves again.')
+      }
+      if (!plan.result.changed.length) return reply(200, { mode: 'commit', moves: movedOut, order: orderOut, renumbered: 0, unchanged: true })
+      const versions = new Map(rows.map((row) => [row.card.id, row.version]))
+      const ops = plan.result.changed.map((card) => ({ op: 'update', card: { ...card, updated: nowIso }, expected_version: versions.get(card.id), fields: ['rank'] }))
+      const result = await db.write('rank_backlog', ops, idemKey ? { key: idemKey, hash: await sha256(operation) } : null)
+      return reply(200, { mode: 'commit', moves: movedOut, renumbered: plan.result.changed.length, order: orderOut, ...(result.replayed && { replayed: true }) })
     }
 
     // Recording a batch of snapshots across ideas: all or nothing, one approval. Each snapshot's id comes from the
