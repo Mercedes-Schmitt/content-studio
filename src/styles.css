@@ -791,6 +791,8 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .backlog.dragging, .backlog.dragging * { cursor: grabbing; user-select: none; -webkit-user-select: none; }
 .backlog .idea-open { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 6px; align-items: start; padding: 10px 48px 10px 10px; }
 .idea-rank { grid-row: span 2; min-width: 2.2em; padding-top: 1px; color: var(--muted-light); font: 600 14px var(--font-mono); text-align: right; }
+.idea-rank.posted { color: #1d5c2a; }
+.drag-spacer { visibility: hidden; pointer-events: none; }
 .idea-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .backlog .idea-meta { grid-column: 2; }
 .rank-pill { flex: none; color: var(--muted-light); font: 600 13px var(--font-mono); }

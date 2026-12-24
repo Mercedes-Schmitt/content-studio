@@ -1,7 +1,7 @@
 // The idea bank's rules: search, filters, the quick-filter counts, what an idea needs next, and series housekeeping.
 // Plain functions with no page code, so they can be tested on their own.
 import { FOOTAGE, PHASES, PLATFORMS, isDonePhase, labelOf } from './plannerFields.mjs'
-import { ideaPublicationStatus } from './publishing.mjs'
+import { ideaPublicationStatus, isFullyPosted } from './publishing.mjs'
 
 const RANK = { high: 0, medium: 1, low: 2 }
 const isOpen = (card) => !isDonePhase(card.phase)
@@ -165,8 +165,14 @@ export function rankOrder(ideas) {
   })
 }
 
-/** Each idea's rank # (1 = top of the backlog), by id. Counted across every idea, so filtering doesn't change it. */
-export const rankNumbers = (ideas) => new Map(rankOrder(ideas).map((card, index) => [card.id, index + 1]))
+/** In the active backlog: every idea that isn't posted on all its platforms (partly posted ones still have work left). */
+export const inBacklog = (card) => !isFullyPosted(card)
+
+/**
+ * Each idea's rank # in the active backlog (1 = top), by id. Posted ideas have none. Counted across the whole backlog,
+ * so filtering doesn't change it.
+ */
+export const rankNumbers = (ideas) => new Map(rankOrder(ideas.filter(inBacklog)).map((card, index) => [card.id, index + 1]))
 
 /** The rank number for a new idea: after everything else. */
 export const bottomRank = (ideas) => Math.max(0, ...ideas.filter(hasRank).map((card) => card.rank)) + RANK_STEP
@@ -204,6 +210,50 @@ export function moveIdea(ideas, visibleIds, id, toIndex) {
   }
   // Number everything 1000, 2000, 3000... in the new order, and return the ideas that changed.
   return next.map((card, index) => ({ card, rank: (index + 1) * RANK_STEP })).filter(({ card, rank }) => card.rank !== rank).map(({ card, rank }) => ({ ...card, rank }))
+}
+
+/**
+ * Moves ideas to positions in the active backlog. moves: [{ id, to }] with to = the 1-based position wanted, each id
+ * and each position at most once (checked by the caller). The moved ideas land exactly at their positions; every other
+ * backlog idea keeps its order and fills in around them; posted ideas aren't touched.
+ * Returns { before, after } (backlog ids in order) and changed: the ideas whose rank number had to change (only the
+ * moved ones when there's room between their new neighbours, otherwise the whole backlog renumbered once, no ties).
+ */
+export function rerank(ideas, moves) {
+  const active = rankOrder(ideas.filter(inBacklog))
+  const moving = new Set(moves.map((move) => move.id))
+  const after = active.filter((card) => !moving.has(card.id))
+  for (const move of [...moves].sort((a, b) => a.to - b.to)) {
+    after.splice(Math.min(move.to, after.length + 1) - 1, 0, active.find((card) => card.id === move.id))
+  }
+  const before = active.map((card) => card.id)
+  const order = after.map((card) => card.id)
+  if (order.every((id, index) => id === before[index])) return { before, after: order, changed: [] }
+
+  // Give each run of moved ideas numbers evenly between the unmoved ideas around it.
+  const ranks = new Map()
+  let fits = true
+  for (let i = 0; i < after.length && fits; ) {
+    if (!moving.has(after[i].id)) { i += 1; continue }
+    let j = i
+    while (j < after.length && moving.has(after[j].id)) j += 1
+    const prev = after[i - 1]
+    const next = after[j]
+    const count = j - i
+    if ((prev && !hasRank(prev)) || (next && !hasRank(next))) { fits = false; break }
+    const low = prev ? prev.rank : (next ? next.rank - (count + 1) * RANK_STEP : 0)
+    const high = next ? next.rank : low + (count + 1) * RANK_STEP
+    if (!(high - low > (count + 1) * 1e-6)) { fits = false; break }
+    for (let k = 0; k < count; k += 1) ranks.set(after[i + k].id, low + ((high - low) * (k + 1)) / (count + 1))
+    i = j
+  }
+  if (fits) {
+    const changed = after.filter((card) => ranks.has(card.id) && ranks.get(card.id) !== card.rank).map((card) => ({ ...card, rank: ranks.get(card.id) }))
+    return { before, after: order, changed }
+  }
+  // No room (or unranked neighbours): number the whole backlog 1000, 2000, 3000... in the new order, once.
+  const changed = after.map((card, index) => ({ card, rank: (index + 1) * RANK_STEP })).filter(({ card, rank }) => card.rank !== rank).map(({ card, rank }) => ({ ...card, rank }))
+  return { before, after: order, changed }
 }
 
 /** The rank for a copy of an idea: just below the original (or at the bottom if the original isn't ranked). */

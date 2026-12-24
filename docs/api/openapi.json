@@ -1866,6 +1866,126 @@
         }
       }
     },
+    "/api/v1/backlog/rank": {
+      "post": {
+        "operationId": "rerankBacklog",
+        "summary": "Move one or more ideas to positions in the backlog. Preview the new order first, then commit.",
+        "description": "Each move puts an idea (id or reference) at an exact position in the active backlog: 1 is the top. The backlog is every idea not yet posted on all its platforms (partly posted ideas are in it; fully posted ones are not, and can't be moved: 409 not_in_backlog). Up to 50 moves at once, each idea and each position once. Moved ideas land exactly where asked; every other idea keeps its relative order and shifts around them. The preview returns the whole new order (order, with each idea's previous_position); nothing changes until the person approves and you commit. If the backlog is reordered after the preview, the commit is refused (409 version_conflict): preview again. Only rank changes; no other field is touched.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Optional when committing: a retry with the same key returns the first result.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "moves"
+                ],
+                "properties": {
+                  "moves": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 50,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "idea",
+                        "position"
+                      ],
+                      "properties": {
+                        "idea": {
+                          "type": "string",
+                          "description": "The idea's internal id or its reference (IDEA-012)."
+                        },
+                        "position": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "description": "Where it goes: 1 = top of the backlog. At most the number of ideas in the backlog."
+                        }
+                      }
+                    }
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "commit"
+                    ],
+                    "default": "preview",
+                    "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                  },
+                  "preview_token": {
+                    "type": "string",
+                    "description": "From the preview. Required to commit."
+                  },
+                  "user_approved": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "Required to commit. Send it only after the person approved the preview."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BacklogRankPreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BacklogRankCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
     "/api/v1/analytics/snapshots": {
       "post": {
         "operationId": "recordAnalyticsBatch",
@@ -2741,7 +2861,7 @@
               "integer",
               "null"
             ],
-            "description": "Position in your backlog (1 = top), as shown on the website. Changes when ideas are re-ranked; use ref to refer to an idea permanently."
+            "description": "Position in your active backlog (1 = top), as shown on the website. Null for an idea posted on all its platforms: posted ideas aren't ranked. Changes when ideas are re-ranked (POST /api/v1/backlog/rank); use ref to refer to an idea permanently."
           },
           "title": {
             "type": "string",
@@ -2926,7 +3046,7 @@
               "integer",
               "null"
             ],
-            "description": "Position in the backlog (1 = top)."
+            "description": "Position in the active backlog (1 = top); null once posted on all its platforms."
           },
           "version": {
             "type": "integer"
@@ -3399,7 +3519,7 @@
                         "integer",
                         "null"
                       ],
-                      "description": "Position in your backlog (1 = top), as shown on the website. Changes when ideas are re-ranked; use ref to refer to an idea permanently."
+                      "description": "Position in your active backlog (1 = top), as shown on the website. Null for an idea posted on all its platforms: posted ideas aren't ranked. Changes when ideas are re-ranked (POST /api/v1/backlog/rank); use ref to refer to an idea permanently."
                     },
                     "title": {
                       "type": "string",
@@ -4681,6 +4801,156 @@
           },
           "replayed": {
             "type": "boolean"
+          }
+        }
+      },
+      "BacklogRankPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "moves",
+          "order"
+        ],
+        "properties": {
+          "mode": {
+            "const": "preview"
+          },
+          "preview_token": {
+            "type": "string",
+            "description": "Absent when nothing would change."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "moves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BacklogMove"
+            }
+          },
+          "renumbered": {
+            "type": "integer",
+            "description": "How many ideas get a new rank number behind the scenes (usually just the moved ones)."
+          },
+          "order": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BacklogPosition"
+            },
+            "description": "The whole backlog in its new order."
+          },
+          "message": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string"
+          }
+        }
+      },
+      "BacklogRankCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "moves",
+          "order",
+          "renumbered"
+        ],
+        "properties": {
+          "mode": {
+            "const": "commit"
+          },
+          "moves": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BacklogMove"
+            }
+          },
+          "renumbered": {
+            "type": "integer"
+          },
+          "order": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BacklogPosition"
+            }
+          },
+          "unchanged": {
+            "type": "boolean"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "BacklogMove": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "ref",
+          "title",
+          "from",
+          "to"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "from": {
+            "type": "integer",
+            "description": "Position before."
+          },
+          "to": {
+            "type": "integer",
+            "description": "Position after."
+          }
+        }
+      },
+      "BacklogPosition": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "position",
+          "id",
+          "ref",
+          "title",
+          "previous_position",
+          "moved"
+        ],
+        "properties": {
+          "position": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "previous_position": {
+            "type": "integer"
+          },
+          "moved": {
+            "type": "boolean",
+            "description": "True for the ideas this request moves; the rest only shift."
           }
         }
       },

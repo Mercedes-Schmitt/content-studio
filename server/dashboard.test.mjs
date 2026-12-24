@@ -218,8 +218,8 @@ test('top of the backlog: the five highest by manual rank, fully posted left out
     idea('unranked-high', { priority: 'high' }), idea('unranked-low', { priority: 'low' }),
   ])
   assert.deepEqual(ids(backlog), ['r1', 'tie-a', 'tie-b', 'r3', 'unranked-high'])
-  // The same rank # as the Idea Bank, which numbers every idea (posted ones too).
-  assert.deepEqual(backlog.map((item) => item.rank), [2, 3, 4, 5, 6])
+  // The same rank # as the Idea Bank, which numbers the active backlog only (the posted idea has none).
+  assert.deepEqual(backlog.map((item) => item.rank), [1, 2, 3, 4, 5])
 })
 
 test('series: every series, empty ones too, with posted, partly posted and in-progress ideas counted once each', () => {

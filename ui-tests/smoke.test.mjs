@@ -195,6 +195,13 @@ test('publishing per platform on the idea page: posted today by default, partly 
   await page.waitForSelector('.backlog .idea-card')
   const label = await page.$$eval('.backlog .idea-card', (cards) => cards.find((card) => card.textContent.includes('Kyoto at 4am')).querySelector('.platform-icons').getAttribute('aria-label'))
   assert.equal(label, 'TikTok: posted, Instagram Reel: posted')
+  // Fully posted ideas leave the backlog ranking: a tick instead of a number, and no drag handle; the rest count 1, 2, 3...
+  const rows = await page.$$eval('.backlog .idea-card', (cards) => cards.map((card) => [card.querySelector('.idea-rank').textContent.trim(), !!card.querySelector('button.drag-handle'), card.textContent.includes('Kyoto at 4am')]))
+  const kyoto = rows.find((row) => row[2])
+  assert.deepEqual([kyoto[0], kyoto[1]], ['✓', false])
+  const numbered = rows.filter((row) => row[0] !== '✓').map((row) => row[0])
+  assert.deepEqual(numbered, numbered.map((_, i) => `#${i + 1}`))
+  assert.ok(rows.filter((row) => row[0] !== '✓').every((row) => row[1]), 'ranked ideas can be dragged')
 
   // Reload: everything was saved.
   await page.goto(`${studio.url}/#planner/idea/overdue`, { waitUntil: 'networkidle0' })
