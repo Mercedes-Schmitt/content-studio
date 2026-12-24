@@ -8,7 +8,7 @@ import { localToday } from '../../shared/dates.mjs'
 import { ApiError, IDEA_FIELDS, detail, dupKey, metadataValues, summary } from './fields.mjs'
 import { findIdea, ideasOf, listIdeas, parseListQuery, planCreate, planSeries, planUpdate, seriesOfRows, toRows } from './ideas.mjs'
 import { modeOf, operationOf, sha256, signPreview, verifyCommit } from './preview.mjs'
-import { findSnapshot, parseAnalyticsQuery, planAnalyticsCreate, planAnalyticsUpdate, platformAnalyticsOut, snapshotOut } from './analytics.mjs'
+import { findSnapshot, parseAnalyticsQuery, planAnalyticsBatch, planAnalyticsCreate, planAnalyticsUpdate, platformAnalyticsOut, snapshotOut } from './analytics.mjs'
 import { snapshotCount } from '../../shared/analytics.mjs'
 
 export const MAX_BODY = 256 * 1024
@@ -132,10 +132,12 @@ export async function handleApi(request, env = {}, deps = {}) {
     }
 
     // ---- Writes: always preview first, then commit with the person's approval ----
-    const writes = (method === 'POST' && (path === '/api/v1/content-ideas' || path === '/api/v1/series')) || (method === 'PATCH' && one)
+    // Several snapshots across ideas at once: POST /api/v1/analytics/snapshots.
+    const batch = path === '/api/v1/analytics/snapshots'
+    const writes = (method === 'POST' && (path === '/api/v1/content-ideas' || path === '/api/v1/series' || batch)) || (method === 'PATCH' && one)
       || (analytics && ((method === 'POST' && !analytics[2]) || (method === 'PATCH' && analytics[2])))
     if (!writes) {
-      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || one || analytics
+      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || one || analytics || batch
       throw new ApiError(known ? 405 : 404, known ? 'method_not_allowed' : 'not_found', known ? 'That method isn’t supported here.' : 'Unknown endpoint.')
     }
     const secret = env.STUDIO_API_PREVIEW_SECRET
@@ -190,6 +192,45 @@ export async function handleApi(request, env = {}, deps = {}) {
       const result = await db.write('create_series', [{ op: 'series', card: plan.card, fields: ['name'] }], { key: idemKey, hash: await sha256(operation) })
       const item = result.result[0]
       return reply(item.existing || result.replayed ? 200 : 201, { mode: 'commit', series: { id: item.id, name: plan.card.title }, ...(item.existing && { existing: true }), ...(result.replayed && { replayed: true }) })
+    }
+
+    // Recording a batch of snapshots across ideas: all or nothing, one approval. Each snapshot's id comes from the
+    // Idempotency-Key and its position, so a retry finds what the first attempt recorded.
+    if (batch) {
+      const operation = operationOf('POST', 'analytics/snapshots', body)
+      const opts = { now: nowMs, timeZone }
+      if (mode === 'preview') {
+        const plan = planAnalyticsBatch(body, rows, { ...opts, snapshotIdFor: (index) => `preview_${index}` })
+        const preview = await signPreview(secret, { credentialId: who.credential_id, operation, changeIds: plan.entries.map((e) => e.change_id), now: nowMs })
+        return reply(200, {
+          mode: 'preview', preview_token: preview.token, expires_at: preview.expiresAt,
+          snapshots: plan.entries.map((e) => ({ change_id: e.change_id, id: e.row.card.id, ref: e.row.ref, title: e.row.card.title, platform: e.platform, proposed: { ...snapshotOut(e.card, e.platform, e.snapshot), id: null, created_at: null, updated_at: null }, existing_snapshots: snapshotCount(e.row.card, e.platform) })),
+          ideas: plan.updates.length,
+          next_step: 'Show this to the person. If they approve, send the same request with "mode": "commit", this preview_token, "user_approved": true and an Idempotency-Key header. To leave entries out, add their change_id values to "exclude".',
+        })
+      }
+      if (!idemKey) throw new ApiError(400, 'idempotency_key_required', 'Send an Idempotency-Key header when committing a batch, so a retry can’t record it twice.')
+      await verifyCommit(secret, body, { credentialId: who.credential_id, operation, now: nowMs })
+      const base = (await sha256(`${who.credential_id}|${idemKey}`)).slice(0, 18)
+      const snapshotIdFor = (index) => `snap_${base}${index.toString(36).padStart(4, '0')}`
+      // Already recorded by an earlier attempt with this key: return what's there.
+      const wanted = body.snapshots.map((_, index) => String(index)).filter((id) => !(body.exclude || []).includes(id))
+      const already = wanted.map((changeId) => {
+        for (const row of rows) { const found = findSnapshot(row.card, snapshotIdFor(Number(changeId))); if (found) return { changeId, row, ...found } }
+        return null
+      })
+      if (already.length && already.every(Boolean)) {
+        return reply(200, { mode: 'commit', recorded: already.map((a) => ({ change_id: a.changeId, id: a.row.card.id, ref: a.row.ref, version: a.row.version, snapshot: snapshotOut(a.row.card, a.platform, a.snapshot) })), replayed: true, ...(body.exclude?.length && { excluded: body.exclude }) })
+      }
+      const plan = planAnalyticsBatch(body, rows, { ...opts, snapshotIdFor, exclude: body.exclude || [] })
+      const ops = plan.updates.map((u) => ({ op: 'update', card: u.card, expected_version: u.row.version, fields: u.platforms.map((p) => `analytics.${p}`) }))
+      const result = await db.write('record_analytics_batch', ops, { key: idemKey, hash: await sha256(`${operation}|${JSON.stringify(body.exclude || [])}`) })
+      const versions = new Map(result.result.map((item) => [item.id, item.version]))
+      return reply(result.replayed ? 200 : 201, {
+        mode: 'commit',
+        recorded: plan.entries.map((e) => ({ change_id: e.change_id, id: e.row.card.id, ref: e.row.ref, version: versions.get(e.row.card.id) ?? null, snapshot: snapshotOut(e.card, e.platform, e.snapshot) })),
+        ...(result.replayed && { replayed: true }), ...(body.exclude?.length && { excluded: body.exclude }),
+      })
     }
 
     // Recording analytics: a new snapshot, or a correction to one. Never touches the idea's other fields, and doesn't

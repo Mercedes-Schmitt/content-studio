@@ -19,6 +19,7 @@ create and develop them. Content Studio stays the single source of truth: the AP
 | GET | `/content-ideas/{id}/analytics` | Performance snapshots per platform, latest first, and whether more can be added |
 | POST | `/content-ideas/{id}/analytics` | Record a new snapshot for one platform (preview, then commit) |
 | PATCH | `/content-ideas/{id}/analytics/{snapshot_id}` | Correct a snapshot (preview, then commit) |
+| POST | `/analytics/snapshots` | Record several snapshots across ideas at once (one preview and approval, all or nothing) |
 | GET | `/content-metadata` | Allowed values, limits, your series and the destinations you've used |
 | POST | `/series` | Create a series, or get the existing one with that name (preview, then commit) |
 
@@ -127,6 +128,11 @@ Content-Type: application/json
   never add them up. Recording analytics never changes the idea's other fields and doesn't need `expected_version`.
 - Publishing changes that would leave analytics invalid (unposting a platform, a published date after its earliest
   snapshot, removing the platform) are refused with 409 `analytics_conflict`. Delete the snapshots on the website first.
+- Batches: `POST /analytics/snapshots` with `{ "snapshots": [{ "idea": "IDEA-012", "platform": "tiktok", "captured_at":
+  "2026-12-20T14:30", "metrics": { "views": 1200 } }, ...] }` records up to 50 snapshots, for any ideas and platforms, in
+  one preview and one approval. Each entry is checked like a single snapshot, in order (so two entries can't record the
+  same moment). All or nothing: any problem refuses the whole batch, listed by entry (`snapshots[2].captured_at`);
+  fix or `exclude` those entries (by `change_id`) and preview again. Commit needs an Idempotency-Key; a retry replays.
 - Incremental sync: `GET /content-ideas?updated_since=2026-12-20T10:00:00Z&sort=updated&order=asc`.
 
 ## Duplicates and retries

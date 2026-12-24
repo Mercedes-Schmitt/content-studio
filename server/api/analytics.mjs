@@ -10,6 +10,7 @@ import { PLATFORMS, ids } from '../../shared/plannerFields.mjs'
 import { publicationOf } from '../../shared/publishing.mjs'
 import { cleanCards } from '../planner.mjs'
 import { ApiError, PROTECTED_FIELDS, fieldError } from './fields.mjs'
+import { findIdea } from './ideas.mjs'
 
 const CONTROL = ['mode', 'preview_token', 'user_approved']
 const BY_API = Object.fromEntries(METRICS.map((metric) => [metric.api, metric]))
@@ -202,4 +203,60 @@ export function planAnalyticsUpdate(body, row, rows, snapshotId, { now, timeZone
   const nowIso = new Date(now).toISOString()
   const card = cleaned(rows, { ...updateSnapshot(row.card, platform, { ...next, updatedAt: nowIso }), updated: nowIso })
   return { card, platform, snapshot: card.analytics[platform].find((item) => item.id === snapshotId), changes }
+}
+
+// ---- Batches: several snapshots, across any number of ideas, in one preview and one approval ----------------------
+
+export const BATCH_MAX = 50
+
+/**
+ * Several new snapshots at once. body: { snapshots: [{ idea, platform, captured_at, source?, metrics, notes? }],
+ * exclude? }. idea is an id or a reference (IDEA-012). Each entry is checked exactly like a single snapshot, in order,
+ * against the idea as the earlier entries leave it (so two entries can't record the same moment twice). All or
+ * nothing: any problem refuses the whole batch, with every problem listed by entry.
+ * snapshotIdFor(index) gives each new snapshot's id. exclude: change_ids (the entry's index as text) to leave out.
+ * Returns { entries: [{ change_id, row, platform, snapshot, card }], updates: [{ row, card, platforms }] }.
+ */
+export function planAnalyticsBatch(body, rows, { snapshotIdFor, now, timeZone, exclude = [] }) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'invalid_request', 'Send the batch as a JSON object: { "snapshots": [ ... ] }.')
+  const errors = checkKeys(body, ['snapshots', 'exclude', ...CONTROL])
+  if (!Array.isArray(body.snapshots) || body.snapshots.length === 0) errors.push(fieldError('snapshots', 'required', 'snapshots must be a list of 1 or more snapshots.'))
+  else if (body.snapshots.length > BATCH_MAX) errors.push(fieldError('snapshots', 'too_many', `Send at most ${BATCH_MAX} snapshots at a time.`))
+  if ('exclude' in body && (!Array.isArray(body.exclude) || body.exclude.some((id) => typeof id !== 'string'))) errors.push(fieldError('exclude', 'invalid_type', 'exclude must be a list of change_id strings from the preview.'))
+  if (errors.length) throw new ApiError(400, 'validation_failed', 'The batch isn’t valid.', errors)
+
+  const skip = new Set(exclude)
+  const working = new Map() // idea id -> { row (as first read), card (with this batch's snapshots so far), platforms }
+  const entries = []
+  const problems = []
+  let conflicts = 0
+  body.snapshots.forEach((raw, index) => {
+    const changeId = String(index)
+    if (skip.has(changeId)) return
+    const at = (field) => `snapshots[${index}]${field ? `.${field}` : ''}`
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { problems.push(fieldError(at(), 'invalid_type', 'Each snapshot must be an object.')); return }
+    const { idea, ...entry } = raw
+    const row = findIdea(rows, idea)
+    if (!row) { problems.push(fieldError(at('idea'), idea === undefined ? 'required' : 'not_found', 'Send the idea’s id or reference (e.g. IDEA-012) for each snapshot.')); return }
+    const state = working.get(row.card.id) || { row, card: row.card, platforms: new Set() }
+    try {
+      const plan = planAnalyticsCreate(entry, { ...row, card: state.card }, rows, { snapshotId: snapshotIdFor(index), now, timeZone })
+      state.card = plan.card
+      state.platforms.add(plan.platform)
+      working.set(row.card.id, state)
+      entries.push({ change_id: changeId, row, platform: plan.platform, snapshot: plan.snapshot, card: plan.card })
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error
+      if (error.status === 409) conflicts += 1
+      const details = error.details?.length ? error.details : [fieldError('', error.code, error.message)]
+      for (const detail of details) problems.push(fieldError(at(detail.field), detail.code, detail.message))
+    }
+  })
+  if (problems.length) {
+    // Only "not allowed" and duplicate problems: a conflict with what's stored (409). Anything malformed: 400.
+    const status = conflicts > 0 && problems.every((p) => ['not_a_platform', 'not_posted', 'no_published_date', 'future_published_date', 'duplicate', 'before_publication'].includes(p.code)) ? 409 : 400
+    throw new ApiError(status, status === 409 ? 'batch_refused' : 'validation_failed', `Nothing was recorded: ${problems.length === 1 ? 'one snapshot has a problem' : `${problems.length} problems`} (listed by entry). Fix or exclude those entries and preview again.`, problems)
+  }
+  if (!entries.length) throw new ApiError(400, 'nothing_to_do', 'Every snapshot was excluded.')
+  return { entries, updates: [...working.values()].map((state) => ({ row: state.row, card: state.card, platforms: [...state.platforms] })) }
 }

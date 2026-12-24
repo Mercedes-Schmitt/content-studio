@@ -388,3 +388,18 @@ test('detail shows the linked blog article (or null) with its address', () => {
   assert.equal(detail(row({}), {}).publishing.blog_article, null)
   assert.deepEqual(detail(row({ article: 'kyoto-all-nighter' }), {}).publishing.blog_article, { slug: 'kyoto-all-nighter', url: 'https://actuallyonmymind.com/stories/kyoto-all-nighter/' })
 })
+
+test('analytics batch: the request is checked as a whole before any entry', async () => {
+  const { planAnalyticsBatch } = await import('./analytics.mjs')
+  const opts = { snapshotIdFor: (i) => `s${i}`, now: Date.parse('2026-12-20T02:00:00Z'), timeZone: 'Asia/Singapore' }
+  const fail = (body) => { try { planAnalyticsBatch(body, [], opts) } catch (error) { return [error.status, error.code, error.details?.map((d) => d.field)] } return null }
+  assert.deepEqual(fail({}), [400, 'validation_failed', ['snapshots']])
+  assert.deepEqual(fail({ snapshots: [] }), [400, 'validation_failed', ['snapshots']])
+  assert.deepEqual(fail({ snapshots: Array.from({ length: 51 }, () => ({})) }), [400, 'validation_failed', ['snapshots']])
+  assert.deepEqual(fail({ snapshots: [{}], extra: 1 }), [400, 'validation_failed', ['extra']])
+  assert.deepEqual(fail({ snapshots: [5] }), [400, 'validation_failed', ['snapshots[0]']])
+  // Every entry left out at commit: nothing to do.
+  let none
+  try { planAnalyticsBatch({ snapshots: [{ platform: 'tiktok' }] }, [], { ...opts, exclude: ['0'] }) } catch (error) { none = error.code }
+  assert.equal(none, 'nothing_to_do')
+})
