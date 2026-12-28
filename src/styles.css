@@ -936,8 +936,9 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .manage-confirm { display: flex; flex-direction: column; gap: 8px; flex-basis: 100%; }
 .manage-confirm p { margin: 0; font-size: 15px; }
 .account-archived-note { margin: 0 0 8px; }
-.matrix-row { margin: 0; padding: 0; border: 0; }
-.matrix-row legend { margin-bottom: 6px; color: var(--muted-light); font: 600 12px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.matrix-row { margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--border-light); }
+.matrix-row:first-of-type { padding-top: 0; border-top: 0; }
+.matrix-row legend { float: left; width: 100%; margin-bottom: 8px; color: var(--charcoal); font: 700 16px var(--font-sans); letter-spacing: 0; text-transform: none; }
 .breakdown-matrix { grid-column: 1 / -1; }
 .matrix-scroll { overflow-x: auto; }
 .breakdown-matrix table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -952,3 +953,24 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .time-row-head .link-button { min-height: 32px; }
 .dialog .time-pills label.taken { border-style: dashed; color: var(--muted-light); cursor: not-allowed; }
 .time-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 15px; }
+.tz-field { max-width: 260px; }
+.times-section { display: flex; flex-direction: column; gap: 8px; }
+.times-section-title { color: var(--charcoal); font-weight: 600; font-size: 14px; }
+.time-range { display: grid; grid-template-columns: repeat(2, minmax(0, 160px)); gap: 10px; }
+.dialog .day-tabs button { min-width: 52px; min-height: 40px; padding: 0 10px; border: 1px solid var(--border-light); border-radius: 999px; background: var(--white); color: var(--charcoal); font: 600 13px var(--font-sans); cursor: pointer; }
+.dialog .day-tabs button.filled { border-color: var(--coral-deep); }
+.dialog .day-tabs button.chosen { border-color: var(--charcoal); background: var(--charcoal); color: var(--white); }
+.histogram-input { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; align-items: end; }
+.dialog .histogram-input label { align-items: center; gap: 4px; color: var(--charcoal); font: 600 13px var(--font-sans); letter-spacing: 0; text-transform: none; }
+.histogram-bar { display: flex; align-items: flex-end; width: 100%; height: 72px; border-radius: 6px; background: var(--white); overflow: hidden; }
+.histogram-bar span { display: block; width: 100%; border-radius: 6px 6px 0 0; background: var(--coral-deep); }
+.dialog .histogram-input input:not([type="radio"]):not([type="checkbox"]) { padding: 8px 4px; text-align: center; }
+.histogram-label { color: var(--muted-light); font-size: 13px; }
+.heatmap td { background: rgba(196, 71, 31, calc(var(--level, 0) * 0.55)); color: var(--charcoal); font-weight: 600; text-align: center; }
+.heatmap td.empty { background: transparent; color: var(--muted-light); }
+.heatmap th { text-align: center; }
+/* Fieldsets are as wide as their content by default; let these shrink to the window so nothing runs off screen. */
+.snapshot-dialog fieldset, .snapshot-dialog .card-input-grid, .snapshot-dialog label { min-width: 0; }
+.snapshot-dialog .card-input-grid { grid-template-columns: repeat(auto-fill, minmax(min(110px, 100%), 1fr)); }
+.snapshot-dialog input, .snapshot-dialog select, .snapshot-dialog textarea { box-sizing: border-box; max-width: 100%; }
+.matrix-row legend { float: none; }

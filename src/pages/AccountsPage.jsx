@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { usePlanner } from '../planner/usePlanner.js'
-import { PlatformIcon, formatDate, newId, now, nowLocal } from '../planner/bits.jsx'
+import { PlatformIcon, formatDate, newId, now, nowLocal, studioZone } from '../planner/bits.jsx'
 import { PLATFORMS } from '../../shared/plannerFields.mjs'
 import {
   ACCOUNT_PLATFORMS, HANDLE_MAX, accountLabel, accountPlatformLabel, accountProblem, accountsOn, activeAccountsOn,
@@ -9,7 +9,7 @@ import {
 } from '../../shared/accounts.mjs'
 import { formatMetric, metricInputText, parseMetricInput } from '../../shared/analytics.mjs'
 import {
-  ACCOUNT_SOURCES, PERIOD_PRESETS, RANKED_MAX, WEEKDAYS, inputMetricsFor, accountSnapshotProblems, accountSnapshotsOf, addAccountSnapshot, breakdownsFor, checkBreakdown, deleteAccountSnapshot, hourLabel, metricsFor,
+  ACCOUNT_SOURCES, ACTIVITY_BUCKETS, columnsFor, PERIOD_PRESETS, RANKED_MAX, UTC_OFFSETS, WEEKDAYS, bucketLabel, clockLabel, inputMetricsFor, offsetLabel, accountSnapshotProblems, accountSnapshotsOf, addAccountSnapshot, breakdownsFor, checkBreakdown, deleteAccountSnapshot, metricsFor,
   periodDays, periodLabel, periodStartFor, updateAccountSnapshot,
 } from '../../shared/accountAnalytics.mjs'
 import { CITIES, COUNTRIES } from '../../shared/places.mjs'
@@ -476,14 +476,27 @@ const percentText = (value) => (value === null || value === undefined ? '' : Str
 /** What a card's form boxes start with (text, as typed). */
 function cardInputOf(card, value) {
   if (card.kind === 'shares') return Object.fromEntries(card.options.map((option) => [option.id, percentText(value?.[option.id])]))
-  if (card.kind === 'matrix') return Object.fromEntries(card.options.map((option) => [option.id, Object.fromEntries(card.columns.map((column) => [column.id, value?.[option.id]?.[column.id] === undefined ? '' : String(value[option.id][column.id])]))]))
+  if (card.kind === 'matrix') return Object.fromEntries(card.options.map((option) => [option.id, Object.fromEntries(columnsFor(card, option.id).map((column) => [column.id, value?.[option.id]?.[column.id] === undefined ? '' : String(value[option.id][column.id])]))]))
   if (card.kind === 'ranked') {
     const rows = (value || []).map((item) => ({ name: item.name, percent: percentText(item.percent) }))
     while (rows.length < RANKED_ROWS) rows.push({ name: '', percent: '' })
     return rows
   }
-  const rows = (value || []).map((row) => ({ days: row.days, hours: row.hours }))
-  return rows.length ? rows : [{ days: [], hours: [] }]
+  const peaks = (value?.peaks || []).map((row) => ({ days: row.days, from: String(row.from), to: String(row.to) }))
+  return {
+    utcOffset: value ? value.utcOffset || '' : studioOffset(),
+    peaks: peaks.length ? peaks : [{ days: [], from: '', to: '' }],
+    levels: Object.fromEntries(WEEKDAYS.map((day) => [day.id, ACTIVITY_BUCKETS.map((_, i) => percentText(value?.levels?.[day.id]?.[i]))])),
+  }
+}
+// The studio's time zone now, as an offset like "+08:00" (the usual default for "Based on your time zone (GMT+8)").
+function studioOffset() {
+  try {
+    const name = new Intl.DateTimeFormat('en-US', { timeZone: studioZone() || undefined, timeZoneName: 'longOffset' }).formatToParts(new Date()).find((part) => part.type === 'timeZoneName')?.value || ''
+    const match = name.match(/GMT([+-]\d{2}:\d{2})/)
+    const offset = name === 'GMT' ? '+00:00' : match?.[1] || ''
+    return UTC_OFFSETS.includes(offset) ? offset : ''
+  } catch { return '' }
 }
 // "45", "45%" or "45.5" as a number; '' stays empty.
 function readPercent(text, label) {
@@ -506,7 +519,7 @@ function readCardInput(card, input) {
   if (card.kind === 'matrix') {
     const out = {}
     for (const option of card.options) {
-      for (const column of card.columns) {
+      for (const column of columnsFor(card, option.id)) {
         const text = String(input[option.id][column.id] ?? '').replace(/[,\s]/g, '').toLowerCase()
         if (!text) continue
         const match = text.match(/^(\d+(?:\.\d+)?)([km])?$/)
@@ -525,8 +538,19 @@ function readCardInput(card, input) {
     }
     return { value: out.length ? out : null }
   }
-  const rows = input.filter((row) => row.days.length || row.hours.length)
-  return { value: rows.length ? rows : null }
+  const toHour = (text) => (text === '' ? null : Number(text))
+  const levels = {}
+  for (const day of WEEKDAYS) {
+    const bars = []
+    for (const text of input.levels[day.id]) {
+      const read = readPercent(text, `${card.label} (${day.label} histogram)`)
+      if (read.error) return read
+      bars.push(read.value)
+    }
+    if (bars.some((bar) => bar !== null)) levels[day.id] = bars
+  }
+  const peaks = input.peaks.filter((row) => row.days.length || row.from !== '' || row.to !== '').map((row) => ({ days: row.days, from: toHour(row.from), to: toHour(row.to) }))
+  return { value: peaks.length || Object.keys(levels).length ? { utcOffset: input.utcOffset, peaks, levels } : null }
 }
 
 function CardInput({ card, value, onChange }) {
@@ -555,7 +579,7 @@ function CardInput({ card, value, onChange }) {
           <fieldset key={option.id} className="matrix-row">
             <legend>{option.label}</legend>
             <div className="card-input-grid">
-              {card.columns.map((column) => (
+              {columnsFor(card, option.id).map((column) => (
                 <label key={column.id}>{column.label}
                   <input type="text" inputMode="decimal" autoComplete="off" value={value[option.id][column.id]} aria-label={`${option.label} ${column.label.toLowerCase()}`} onChange={(event) => setCell(option.id, column.id, event.target.value)} />
                 </label>
@@ -587,40 +611,81 @@ function CardInput({ card, value, onChange }) {
       </fieldset>
     )
   }
-  // Rows of days, each with its own busiest times. A day can only be in one row.
-  const setRow = (index, row) => onChange(value.map((item, i) => (i === index ? row : item)))
-  const toggle = (index, field, item) => { const row = value[index]; setRow(index, { ...row, [field]: row[field].includes(item) ? row[field].filter((x) => x !== item) : [...row[field], item] }) }
-  const taken = (index) => new Set(value.flatMap((row, i) => (i === index ? [] : row.days)))
+  return <ActiveTimesInput card={card} title={title} value={value} onChange={onChange} />
+}
+
+// Follower active times, laid out like Instagram's: the time zone it's based on, the "most active" days and times,
+// and (optional) each day's histogram of eight 3-hour bars.
+function ActiveTimesInput({ card, title, value, onChange }) {
+  const [day, setDay] = useState('sun')
+  const setPeak = (index, row) => onChange({ ...value, peaks: value.peaks.map((item, i) => (i === index ? row : item)) })
+  const toggleDay = (index, id) => { const row = value.peaks[index]; setPeak(index, { ...row, days: row.days.includes(id) ? row.days.filter((x) => x !== id) : [...row.days, id] }) }
+  const bars = value.levels[day]
+  const setBar = (i, text) => onChange({ ...value, levels: { ...value.levels, [day]: bars.map((bar, j) => (j === i ? text : bar)) } })
   return (
     <fieldset className="card-input">
       {title}
-      <p className="field-hint">Pick days, then their busiest times (studio time). Add a row for days with different times.</p>
-      {value.map((row, index) => (
-        <div key={index} className="time-row">
-          <div className="time-row-head">
-            <span className="time-row-title">Row {index + 1}</span>
-            {value.length > 1 && <button type="button" className="link-button strong" onClick={() => onChange(value.filter((_, i) => i !== index))}>Remove row<span className="sr-only"> {index + 1}</span></button>}
-          </div>
-          <div className="time-pills" role="group" aria-label={`Row ${index + 1}: days`}>
-            {WEEKDAYS.map((day) => {
-              const elsewhere = taken(index).has(day.id)
-              return (
-                <label key={day.id} className={`${row.days.includes(day.id) ? 'chosen' : ''}${elsewhere ? ' taken' : ''}`} title={elsewhere ? 'Already in another row' : undefined}>
-                  <input type="checkbox" checked={row.days.includes(day.id)} disabled={elsewhere} onChange={() => toggle(index, 'days', day.id)} />{day.label}
+      <label className="tz-field">Time zone the app lists
+        <select value={value.utcOffset} onChange={(event) => onChange({ ...value, utcOffset: event.target.value })}>
+          <option value="">Not recorded</option>
+          {UTC_OFFSETS.map((offset) => <option key={offset} value={offset}>{offsetLabel(offset)}</option>)}
+        </select>
+      </label>
+      <div className="times-section">
+        <span className="times-section-title">When followers are most active</span>
+        {value.peaks.map((row, index) => (
+          <div key={index} className="time-row">
+            <div className="time-row-head">
+              <span className="time-row-title">Row {index + 1}</span>
+              {value.peaks.length > 1 && <button type="button" className="link-button strong" onClick={() => onChange({ ...value, peaks: value.peaks.filter((_, i) => i !== index) })}>Remove row<span className="sr-only"> {index + 1}</span></button>}
+            </div>
+            <div className="time-pills" role="group" aria-label={`Row ${index + 1}: days`}>
+              {WEEKDAYS.map((weekday) => (
+                <label key={weekday.id} className={row.days.includes(weekday.id) ? 'chosen' : ''}>
+                  <input type="checkbox" checked={row.days.includes(weekday.id)} onChange={() => toggleDay(index, weekday.id)} />{weekday.label}
                 </label>
-              )
-            })}
-          </div>
-          <div className="time-pills hours" role="group" aria-label={`Row ${index + 1}: times`}>
-            {Array.from({ length: 24 }, (_, hour) => (
-              <label key={hour} className={row.hours.includes(hour) ? 'chosen' : ''}>
-                <input type="checkbox" checked={row.hours.includes(hour)} onChange={() => toggle(index, 'hours', hour)} />{hourLabel(hour)}
+              ))}
+            </div>
+            <div className="time-range">
+              <label>From
+                <select value={row.from} aria-label={`Row ${index + 1}: from`} onChange={(event) => setPeak(index, { ...row, from: event.target.value })}>
+                  <option value="">Start</option>
+                  {Array.from({ length: 24 }, (_, hour) => <option key={hour} value={String(hour)}>{clockLabel(hour)}</option>)}
+                </select>
               </label>
-            ))}
+              <label>To
+                <select value={row.to} aria-label={`Row ${index + 1}: to`} onChange={(event) => setPeak(index, { ...row, to: event.target.value })}>
+                  <option value="">End</option>
+                  {Array.from({ length: 24 }, (_, i) => i + 1).map((hour) => <option key={hour} value={String(hour)}>{clockLabel(hour)}{hour === 24 ? ' (midnight)' : ''}</option>)}
+                </select>
+              </label>
+            </div>
           </div>
+        ))}
+        {value.peaks.length < 14 && <button type="button" className="link-button strong" onClick={() => onChange({ ...value, peaks: [...value.peaks, { days: [], from: '', to: '' }] })}>Add a row</button>}
+      </div>
+      <div className="times-section">
+        <span className="times-section-title">Histogram (optional)</span>
+        <p className="field-hint">Pick a day, then each bar’s height as a % of the tallest bar (the tallest is 100).</p>
+        <div className="time-pills day-tabs" role="group" aria-label="Histogram day">
+          {WEEKDAYS.map((weekday) => {
+            const filled = value.levels[weekday.id].some((bar) => bar !== '')
+            return <button key={weekday.id} type="button" className={`${day === weekday.id ? 'chosen' : ''}${filled ? ' filled' : ''}`} aria-pressed={day === weekday.id} onClick={() => setDay(weekday.id)}>{weekday.label}{filled && <span className="sr-only"> (has bars)</span>}</button>
+          })}
         </div>
-      ))}
-      {value.length < 7 && taken(-1).size < 7 && <button type="button" className="link-button strong" onClick={() => onChange([...value, { days: [], hours: [] }])}>Add a row</button>}
+        <div className="histogram-input">
+          {ACTIVITY_BUCKETS.map((hour, i) => {
+            const height = Math.max(0, Math.min(100, Number(String(bars[i]).replace('%', '')) || 0))
+            return (
+              <label key={hour}>
+                <span className="histogram-bar" aria-hidden="true"><span style={{ height: `${height}%` }} /></span>
+                <input type="text" inputMode="decimal" autoComplete="off" value={bars[i]} aria-label={`${WEEKDAYS.find((w) => w.id === day).label} ${bucketLabel(hour)} bar`} onChange={(event) => setBar(i, event.target.value)} />
+                <span className="histogram-label">{bucketLabel(hour)}</span>
+              </label>
+            )
+          })}
+        </div>
+      </div>
     </fieldset>
   )
 }
@@ -634,14 +699,32 @@ function BreakdownCards({ account, breakdowns }) {
       {cards.map((card) => {
         const value = breakdowns[card.key]
         if (card.kind === 'times') {
+          const days = WEEKDAYS.filter((weekday) => value.levels?.[weekday.id])
           return (
-            <div key={card.key} className="breakdown-card">
-              <h4>{card.label}</h4>
-              <ul className="time-list">
-                {value.map((row) => (
-                  <li key={row.days.join()}><strong>{row.days.map((id) => WEEKDAYS.find((day) => day.id === id).label).join(', ')}</strong> {row.hours.map(hourLabel).join(', ')}</li>
-                ))}
-              </ul>
+            <div key={card.key} className={`breakdown-card${days.length ? ' breakdown-matrix' : ''}`}>
+              <h4>{card.label}{value.utcOffset ? <span className="muted"> · {offsetLabel(value.utcOffset)}</span> : ''}</h4>
+              {value.peaks.length > 0 && (
+                <ul className="time-list">
+                  {value.peaks.map((row) => (
+                    <li key={`${row.days.join()}-${row.from}`}><strong>{row.days.map((id) => WEEKDAYS.find((weekday) => weekday.id === id).label).join(', ')}</strong> {clockLabel(row.from)} – {clockLabel(row.to)}</li>
+                  ))}
+                </ul>
+              )}
+              {days.length > 0 && (
+                <div className="matrix-scroll">
+                  <table className="heatmap">
+                    <caption className="sr-only">Activity by day and time, as % of the busiest bar</caption>
+                    <thead><tr><th scope="col"><span className="sr-only">Day</span></th>{ACTIVITY_BUCKETS.map((hour) => <th key={hour} scope="col">{bucketLabel(hour)}</th>)}</tr></thead>
+                    <tbody>
+                      {days.map((weekday) => (
+                        <tr key={weekday.id}><th scope="row">{weekday.label}</th>{value.levels[weekday.id].map((bar, i) => (
+                          <td key={ACTIVITY_BUCKETS[i]} style={bar === null ? undefined : { '--level': bar / 100 }} className={bar === null ? 'empty' : undefined}>{bar === null ? '—' : bar}</td>
+                        ))}</tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )
         }
@@ -657,7 +740,7 @@ function BreakdownCards({ account, breakdowns }) {
                   <thead><tr><th scope="col"><span className="sr-only">Content type</span></th>{columnsUsed.map((column) => <th key={column.id} scope="col">{column.label}</th>)}<th scope="col">Total</th></tr></thead>
                   <tbody>
                     {rowsUsed.map((option) => (
-                      <tr key={option.id}><th scope="row">{option.label}</th>{columnsUsed.map((column) => <td key={column.id}>{value[option.id][column.id] === undefined ? '—' : value[option.id][column.id].toLocaleString('en-US')}</td>)}<td>{total(value[option.id]).toLocaleString('en-US')}</td></tr>
+                      <tr key={option.id}><th scope="row">{option.label}</th>{columnsUsed.map((column) => <td key={column.id}>{!columnsFor(card, option.id).includes(column) ? '' : value[option.id][column.id] === undefined ? '—' : value[option.id][column.id].toLocaleString('en-US')}</td>)}<td>{total(value[option.id]).toLocaleString('en-US')}</td></tr>
                     ))}
                   </tbody>
                   {rowsUsed.length > 1 && (

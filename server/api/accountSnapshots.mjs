@@ -15,6 +15,13 @@ const BY_API = Object.fromEntries(ACCOUNT_METRICS.map((metric) => [metric.api, m
 const SOURCE_IDS = ACCOUNT_SOURCES.map((item) => item.id)
 const isDate = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value
 
+// A card as the API returns it (active times use utc_offset; null when not recorded).
+function breakdownOut(card, value) {
+  if (value === undefined || value === null) return null
+  if (card.kind !== 'times') return value
+  return { utc_offset: value.utcOffset || null, peaks: value.peaks || [], levels: value.levels || null }
+}
+
 /** One snapshot as the API returns it: every metric the platform has (null = not recorded). */
 export function accountSnapshotOut(account, snapshot) {
   return {
@@ -26,7 +33,7 @@ export function accountSnapshotOut(account, snapshot) {
     source: snapshot.source,
     // Every metric the platform asks for (null = not recorded), plus any no-longer-asked-for one this snapshot has.
     metrics: Object.fromEntries(metricsFor(account.platform).filter((metric) => metric.availability !== 'legacy' || snapshot.metrics[metric.key] !== undefined).map((metric) => [metric.api, snapshot.metrics[metric.key] ?? null])),
-    breakdowns: Object.fromEntries(breakdownsFor(account.platform).map((card) => [card.api, snapshot.breakdowns?.[card.key] ?? null])),
+    breakdowns: Object.fromEntries(breakdownsFor(account.platform).map((card) => [card.api, breakdownOut(card, snapshot.breakdowns?.[card.key])])),
     notes: snapshot.notes || null,
     created_at: snapshot.createdAt || null,
     updated_at: snapshot.updatedAt || null,

@@ -3349,7 +3349,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Saves. Platforms: instagram, tiktok (if shown)."
+                        "description": "Saves. Platforms: tiktok (if shown)."
                       },
                       "reposts": {
                         "type": [
@@ -3373,7 +3373,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Watch time, in seconds. Platforms: instagram (if shown), tiktok, youtube."
+                        "description": "Watch time, in seconds. Platforms: tiktok, youtube."
                       },
                       "returning_viewers": {
                         "type": [
@@ -3381,7 +3381,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Returning viewers. Platforms: instagram (if shown), tiktok (if shown), youtube."
+                        "description": "Returning viewers. Platforms: tiktok (if shown), youtube."
                       },
                       "external_link_clicks": {
                         "type": [
@@ -3400,42 +3400,220 @@
                     "properties": {
                       "active_times": {
                         "type": [
-                          "array",
+                          "object",
                           "null"
                         ],
-                        "maxItems": 7,
-                        "description": "When followers are most active: rows of days, each with its busiest hours (0-23, studio time); each day in one row only, e.g. [{ \"days\": [\"sat\", \"sun\"], \"hours\": [18, 21] }, { \"days\": [\"mon\"], \"hours\": [12] }]. Platforms: instagram, tiktok, youtube.",
-                        "items": {
-                          "type": "object",
-                          "additionalProperties": false,
-                          "required": [
-                            "days",
-                            "hours"
-                          ],
-                          "properties": {
-                            "days": {
-                              "type": "array",
-                              "minItems": 1,
-                              "items": {
-                                "type": "string",
-                                "enum": [
-                                  "mon",
-                                  "tue",
-                                  "wed",
-                                  "thu",
-                                  "fri",
-                                  "sat",
-                                  "sun"
-                                ]
+                        "additionalProperties": false,
+                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram, tiktok, youtube.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ],
+                            "description": "The time zone the app says the times are in: \"+08:00\" for GMT+8."
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "description": "Most active times: days with a range, from (0-23) up to to (1-24; 24 = midnight). Ranges can’t overlap on the same day.",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "days",
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "days": {
+                                  "type": "array",
+                                  "minItems": 1,
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "mon",
+                                      "tue",
+                                      "wed",
+                                      "thu",
+                                      "fri",
+                                      "sat",
+                                      "sun"
+                                    ]
+                                  }
+                                },
+                                "from": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 23
+                                },
+                                "to": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 24
+                                }
                               }
-                            },
-                            "hours": {
-                              "type": "array",
-                              "minItems": 1,
-                              "items": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 23
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "description": "Optional histogram: for each day, 8 bars (12a, 3a, 6a, 9a, 12p, 3p, 6p, 9p), each as % of the tallest bar (0-100) or null.",
+                            "additionalProperties": false,
+                            "properties": {
+                              "mon": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "tue": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "wed": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "thu": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "fri": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "sat": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "sun": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
                               }
                             }
                           }
@@ -3636,56 +3814,200 @@
                           "object",
                           "null"
                         ],
-                        "description": "Views by content type: percent per option. Platforms: instagram, youtube (if shown).",
+                        "description": "Views by content type. Instagram: view counts per content type split into followers and non_followers, e.g. { \"reels\": { \"followers\": 1200, \"non_followers\": 8400 } }. YouTube: percent of views per content type. Platforms: instagram, youtube (if shown).",
                         "additionalProperties": false,
                         "properties": {
                           "reels": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "stories": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "posts": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "videos": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "live": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "shorts": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         }
                       },
@@ -4204,7 +4526,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Saves. Platforms: instagram, tiktok (if shown)."
+                        "description": "Saves. Platforms: tiktok (if shown)."
                       },
                       "reposts": {
                         "type": [
@@ -4228,7 +4550,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Watch time, in seconds. Platforms: instagram (if shown), tiktok, youtube."
+                        "description": "Watch time, in seconds. Platforms: tiktok, youtube."
                       },
                       "returning_viewers": {
                         "type": [
@@ -4236,7 +4558,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Returning viewers. Platforms: instagram (if shown), tiktok (if shown), youtube."
+                        "description": "Returning viewers. Platforms: tiktok (if shown), youtube."
                       },
                       "external_link_clicks": {
                         "type": [
@@ -4255,42 +4577,220 @@
                     "properties": {
                       "active_times": {
                         "type": [
-                          "array",
+                          "object",
                           "null"
                         ],
-                        "maxItems": 7,
-                        "description": "When followers are most active: rows of days, each with its busiest hours (0-23, studio time); each day in one row only, e.g. [{ \"days\": [\"sat\", \"sun\"], \"hours\": [18, 21] }, { \"days\": [\"mon\"], \"hours\": [12] }]. Platforms: instagram, tiktok, youtube.",
-                        "items": {
-                          "type": "object",
-                          "additionalProperties": false,
-                          "required": [
-                            "days",
-                            "hours"
-                          ],
-                          "properties": {
-                            "days": {
-                              "type": "array",
-                              "minItems": 1,
-                              "items": {
-                                "type": "string",
-                                "enum": [
-                                  "mon",
-                                  "tue",
-                                  "wed",
-                                  "thu",
-                                  "fri",
-                                  "sat",
-                                  "sun"
-                                ]
+                        "additionalProperties": false,
+                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram, tiktok, youtube.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ],
+                            "description": "The time zone the app says the times are in: \"+08:00\" for GMT+8."
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "description": "Most active times: days with a range, from (0-23) up to to (1-24; 24 = midnight). Ranges can’t overlap on the same day.",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "days",
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "days": {
+                                  "type": "array",
+                                  "minItems": 1,
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "mon",
+                                      "tue",
+                                      "wed",
+                                      "thu",
+                                      "fri",
+                                      "sat",
+                                      "sun"
+                                    ]
+                                  }
+                                },
+                                "from": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 23
+                                },
+                                "to": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 24
+                                }
                               }
-                            },
-                            "hours": {
-                              "type": "array",
-                              "minItems": 1,
-                              "items": {
-                                "type": "integer",
-                                "minimum": 0,
-                                "maximum": 23
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "description": "Optional histogram: for each day, 8 bars (12a, 3a, 6a, 9a, 12p, 3p, 6p, 9p), each as % of the tallest bar (0-100) or null.",
+                            "additionalProperties": false,
+                            "properties": {
+                              "mon": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "tue": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "wed": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "thu": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "fri": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "sat": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "sun": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
                               }
                             }
                           }
@@ -4491,56 +4991,200 @@
                           "object",
                           "null"
                         ],
-                        "description": "Views by content type: percent per option. Platforms: instagram, youtube (if shown).",
+                        "description": "Views by content type. Instagram: view counts per content type split into followers and non_followers, e.g. { \"reels\": { \"followers\": 1200, \"non_followers\": 8400 } }. YouTube: percent of views per content type. Platforms: instagram, youtube (if shown).",
                         "additionalProperties": false,
                         "properties": {
                           "reels": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "stories": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "posts": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "videos": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "live": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "shorts": {
-                            "type": [
-                              "number",
-                              "null"
-                            ],
-                            "minimum": 0,
-                            "maximum": 100
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         }
                       },

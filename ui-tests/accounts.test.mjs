@@ -261,18 +261,15 @@ test('audience cards are the platform’s own; deleting an account asks first, r
     setBox(field('Gender').querySelectorAll('input')[1], '30')
     setBox(field('Top countries').querySelector('input[aria-label="Top countries 1: name"]'), 'Singapore')
     setBox(field('Top countries').querySelector('input[aria-label="Top countries 1: percent"]'), '24')
-    const row = (n) => field('When followers').querySelectorAll('.time-row')[n]
-    for (const name of ['Sat', 'Sun', '18:00', '21:00']) [...row(0).querySelectorAll('label')].find((node) => node.textContent === name).querySelector('input').click()
+    const times = field('When followers')
+    for (const name of ['Tue', 'Wed', 'Thu']) [...times.querySelectorAll('.time-row')[0].querySelectorAll('label')].find((node) => node.textContent === name).querySelector('input').click()
   })
-  // A second row for a day with other times; a day already in row 1 can't be picked again.
-  await click(page, 'Add a row', '.snapshot-dialog')
-  await page.evaluate(() => {
-    const field = [...document.querySelectorAll('.card-input')].find((node) => node.querySelector('legend').textContent.startsWith('When followers'))
-    const second = field.querySelectorAll('.time-row')[1]
-    const pill = (name) => [...second.querySelectorAll('label')].find((node) => node.textContent === name).querySelector('input')
-    if (!pill('Sat').disabled) throw new Error('Sat is already in row 1')
-    pill('Mon').click(); pill('12:00').click()
-  })
+  // The time zone the app lists, a range for row 1, then Sunday's histogram bars.
+  await set(page, '.tz-field select', '+08:00')
+  await set(page, 'select[aria-label="Row 1: from"]', '3')
+  await set(page, 'select[aria-label="Row 1: to"]', '6')
+  const bars = ['80', '81', '82', '77', '50', '22', '23', '64']
+  for (const [i, hour] of ['12a', '3a', '6a', '9a', '12p', '3p', '6p', '9p'].entries()) await set(page, `input[aria-label="Sun ${hour} bar"]`, bars[i])
   // A country that isn't real is refused; the box suggests real ones.
   assert.equal(await page.$eval('input[aria-label="Top countries 1: name"]', (node) => node.getAttribute('list')), 'places-countries')
   assert.ok(await page.$eval('#places-countries', (node) => node.options.length > 190))
@@ -282,9 +279,10 @@ test('audience cards are the platform’s own; deleting an account asks first, r
   await set(page, 'input[aria-label="Top countries 1: name"]', 'singapore')
   await click(page, 'Add snapshot', '.snapshot-dialog')
   await until(async () => (await card(tt.id)).snapshots?.length === 1)
-  assert.deepEqual((await card(tt.id)).snapshots[0].breakdowns, { activeTimes: [{ days: ['mon'], hours: [12] }, { days: ['sat', 'sun'], hours: [18, 21] }], topCountries: [{ name: 'Singapore', percent: 24 }], gender: { women: 70, men: 30 } })
+  assert.deepEqual((await card(tt.id)).snapshots[0].breakdowns, { activeTimes: { utcOffset: '+08:00', peaks: [{ days: ['tue', 'wed', 'thu'], from: 3, to: 6 }], levels: { sun: [80, 81, 82, 77, 50, 22, 23, 64] } }, topCountries: [{ name: 'Singapore', percent: 24 }], gender: { women: 70, men: 30 } })
   await page.waitForSelector('.breakdown-card')
-  assert.match(await text(page, '.breakdown-cards'), /Mon\s*12:00\s*Sat, Sun\s*18:00, 21:00/)
+  assert.match(await text(page, '.breakdown-cards'), /When followers are most active · GMT\+8\s*Tue, Wed, Thu 3 AM – 6 AM/)
+  assert.match(await text(page, '.heatmap'), /Sun\s*80\s*81\s*82\s*77\s*50\s*22\s*23\s*64/)
   assert.match(await text(page, '.breakdown-cards'), /Women\s*70%/)
 
   // Delete: asks first and says what goes; posts stay, unlinked.

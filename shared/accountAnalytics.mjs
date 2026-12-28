@@ -8,7 +8,9 @@
 // breakdowns: audience and content splits the platform shows (see BREAKDOWNS), only the ones recorded:
 //   shares:  { women: 61.5, men: 37, other: 1.5 }           (percent of the whole, fixed options)
 //   ranked:  [{ name: 'Singapore', percent: 22.4 }, ...]     (the app's top list, most first)
-//   times:   [{ days: ['sat', 'sun'], hours: [18, 21] }, { days: ['mon'], hours: [12] }]  (busiest hours, per group of days)
+//   times:   { utcOffset: '+08:00', peaks: [{ days: ['tue', 'wed'], from: 3, to: 6 }], levels: { sun: [80, 81, ...8] } }
+//            (as Instagram shows it: the time zone it lists, the "most active" day and time ranges, and optionally
+//            each day's histogram: 8 three-hour bars from 12a to 9p, as % of the tallest bar)
 //
 // Rules (the same on the website, in the save check and in the API):
 // - A capture time can't be in the future. The period can't end after the capture date or start after it ends.
@@ -29,15 +31,15 @@ export const ACCOUNT_METRICS = [
   { key: 'views', api: 'views', label: 'Views', unit: 'count', platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
   { key: 'reach', api: 'accounts_reached', label: 'Accounts reached', labels: { tiktok: 'Unique viewers', youtube: 'Unique viewers' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
   { key: 'profileVisits', api: 'profile_visits', label: 'Profile visits', labels: { tiktok: 'Profile views' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'yes' } },
-  // Instagram: likes, comments, shares, reposts and replies are recorded per content type (interactionsByContentType).
+  // Instagram: likes, comments, shares, saves, reposts and replies are recorded per content type (interactionsByContentType).
   { key: 'likes', api: 'likes', label: 'Likes', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
   { key: 'comments', api: 'comments', label: 'Comments', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
   { key: 'shares', api: 'shares', label: 'Shares', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'saves', api: 'saves', label: 'Saves', unit: 'count', platforms: { instagram: 'yes', tiktok: 'maybe' } },
+  { key: 'saves', api: 'saves', label: 'Saves', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'maybe' } },
   { key: 'reposts', api: 'reposts', label: 'Reposts', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'maybe' } },
   { key: 'replies', api: 'replies', label: 'Replies', labels: { instagram: 'Replies (stories)' }, unit: 'count', platforms: { instagram: 'legacy' } },
-  { key: 'watchTime', api: 'watch_time_seconds', label: 'Watch time', unit: 'seconds', max: 100_000_000_000, platforms: { instagram: 'maybe', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'returningViewers', api: 'returning_viewers', label: 'Returning viewers', unit: 'count', platforms: { instagram: 'maybe', tiktok: 'maybe', youtube: 'yes' } },
+  { key: 'watchTime', api: 'watch_time_seconds', label: 'Watch time', unit: 'seconds', max: 100_000_000_000, platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
+  { key: 'returningViewers', api: 'returning_viewers', label: 'Returning viewers', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'maybe', youtube: 'yes' } },
   { key: 'linkClicks', api: 'external_link_clicks', label: 'External link clicks', unit: 'count', platforms: { instagram: 'maybe', tiktok: 'maybe', youtube: 'maybe' } },
 ]
 export const ACCOUNT_METRIC = Object.fromEntries(ACCOUNT_METRICS.map((metric) => [metric.key, metric]))
@@ -53,11 +55,31 @@ export const WEEKDAYS = [
   { id: 'fri', label: 'Fri' }, { id: 'sat', label: 'Sat' }, { id: 'sun', label: 'Sun' },
 ]
 export const RANKED_MAX = 10
-export const TIME_ROWS_MAX = 7
+export const TIME_ROWS_MAX = 14
+// The histogram's bars: three hours each, starting at these hours (12a, 3a, ... 9p).
+export const ACTIVITY_BUCKETS = [0, 3, 6, 9, 12, 15, 18, 21]
+// Time zones as the apps list them: "GMT+8" is stored as "+08:00".
+export const UTC_OFFSETS = ['-12:00', '-11:00', '-10:00', '-09:30', '-09:00', '-08:00', '-07:00', '-06:00', '-05:00', '-04:00', '-03:30', '-03:00', '-02:00', '-01:00',
+  '+00:00', '+01:00', '+02:00', '+03:00', '+03:30', '+04:00', '+04:30', '+05:00', '+05:30', '+05:45', '+06:00', '+06:30', '+07:00', '+08:00', '+08:45', '+09:00',
+  '+09:30', '+10:00', '+10:30', '+11:00', '+12:00', '+12:45', '+13:00', '+14:00']
+/** "+08:00" → "GMT+8", "+05:30" → "GMT+5:30", "+00:00" → "GMT". */
+export function offsetLabel(offset) {
+  if (!offset) return ''
+  if (offset === '+00:00') return 'GMT'
+  const [h, m] = offset.slice(1).split(':')
+  return `GMT${offset[0]}${Number(h)}${m === '00' ? '' : `:${m}`}`
+}
+/** "3 AM", "12 PM", "12 AM" (24 = midnight at the end of the day). */
+export const clockLabel = (hour) => { const h = hour % 24; return `${h % 12 === 0 ? 12 : h % 12} ${h < 12 ? 'AM' : 'PM'}` }
+/** "12a", "3p": the histogram's labels. */
+export const bucketLabel = (hour) => `${hour % 12 === 0 ? 12 : hour % 12}${hour < 12 ? 'a' : 'p'}`
 export const INTERACTIONS = [
   { id: 'likes', label: 'Likes' }, { id: 'comments', label: 'Comments' }, { id: 'reposts', label: 'Reposts' },
-  { id: 'shares', label: 'Shares' }, { id: 'saves', label: 'Saves' }, { id: 'replies', label: 'Replies' },
+  { id: 'shares', label: 'Shares' }, { id: 'saves', label: 'Saves' }, { id: 'replies', label: 'Replies', onlyFor: ['stories'] },
 ]
+export const VIEWER_TYPES = [{ id: 'followers', label: 'Followers' }, { id: 'non_followers', label: 'Non-followers' }]
+/** The interactions a content type has (replies are only for stories). */
+export const columnsFor = (card, row) => card.columns.filter((column) => !column.onlyFor || column.onlyFor.includes(row))
 export const RANKED_NAME_MAX = 60
 export const BREAKDOWNS = [
   { key: 'activeTimes', api: 'active_times', label: 'When followers are most active', labels: { youtube: 'When your viewers are on YouTube' }, kind: 'times', platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
@@ -73,7 +95,9 @@ export const BREAKDOWNS = [
   ], platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
   { key: 'viewsByContentType', api: 'views_by_content_type', label: 'Views by content type', kind: 'shares', options: [
     { id: 'reels', label: 'Reels' }, { id: 'stories', label: 'Stories' }, { id: 'posts', label: 'Posts' }, { id: 'videos', label: 'Videos' }, { id: 'live', label: 'Live' },
-  ], optionsByPlatform: { youtube: [{ id: 'videos', label: 'Videos' }, { id: 'shorts', label: 'Shorts' }, { id: 'live', label: 'Live' }, { id: 'posts', label: 'Posts' }] }, platforms: { instagram: 'yes', youtube: 'maybe' } },
+  ], optionsByPlatform: { youtube: [{ id: 'videos', label: 'Videos' }, { id: 'shorts', label: 'Shorts' }, { id: 'live', label: 'Live' }, { id: 'posts', label: 'Posts' }] },
+  // Instagram gives views per content type as counts, split into followers and non-followers.
+  byPlatform: { instagram: { kind: 'matrix', columns: VIEWER_TYPES } }, platforms: { instagram: 'yes', youtube: 'maybe' } },
   // Counts of each interaction for each content type: { reels: { likes: 1200, comments: 40 }, stories: { replies: 9 } }.
   { key: 'interactionsByContentType', api: 'interactions_by_content_type', label: 'Interactions by content type', kind: 'matrix', options: [
     { id: 'reels', label: 'Reels' }, { id: 'stories', label: 'Stories' }, { id: 'posts', label: 'Posts' }, { id: 'videos', label: 'Videos' }, { id: 'live', label: 'Live' },
@@ -82,7 +106,7 @@ export const BREAKDOWNS = [
 export const BREAKDOWN = Object.fromEntries(BREAKDOWNS.map((item) => [item.key, item]))
 /** The cards an account's platform has, with that platform's label, options and availability. */
 export const breakdownsFor = (platform) => BREAKDOWNS.filter((item) => item.platforms[platform])
-  .map((item) => ({ ...item, label: item.labels?.[platform] || item.label, options: item.optionsByPlatform?.[platform] || item.options, availability: item.platforms[platform] }))
+  .map((item) => ({ ...item, ...item.byPlatform?.[platform], label: item.labels?.[platform] || item.label, options: item.optionsByPlatform?.[platform] || item.options, availability: item.platforms[platform] }))
 
 const percentOf = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? Math.round(value * 100) / 100 : null)
 
@@ -130,7 +154,8 @@ export function checkBreakdown(card, raw, { strict = true } = {}) {
       if (typeof cells !== 'object' || Array.isArray(cells)) return { error: `${card.label}: ${option.label} needs counts like { "likes": 1200 }.` }
       for (const [column, value] of Object.entries(cells)) {
         const col = card.columns.find((item) => item.id === column)
-        if (!col) return { error: `${card.label}: unknown interaction “${column}”. Use: ${card.columns.map((item) => item.id).join(', ')}.` }
+        if (!col) return { error: `${card.label}: unknown column “${column}”. Use: ${card.columns.map((item) => item.id).join(', ')}.` }
+        if (!columnsFor(card, row).includes(col)) return { error: `${card.label}: ${col.label.toLowerCase()} are only for ${col.onlyFor.join(', ')}.` }
         if (value === null || value === '') continue
         if (!Number.isInteger(value) || value < 0 || value > 1_000_000_000_000) return { error: `${card.label}: ${option.label} ${col.label.toLowerCase()} must be a whole number.` }
         out[row] = { ...(out[row] || {}), [column]: value }
@@ -161,29 +186,49 @@ export function checkBreakdown(card, raw, { strict = true } = {}) {
     if (total > 100.5) return { error: `${card.label} adds up to ${Math.round(total * 10) / 10}%, more than 100%.` }
     return { value: out.length ? out : null }
   }
-  // times: rows of days with their busiest hours (0-23, studio time). One { days, hours } (the first version) is one row.
-  const list = Array.isArray(raw) ? raw : typeof raw === 'object' ? [raw] : null
-  if (!list) return { error: `${card.label}: send rows like [{ "days": ["sat", "sun"], "hours": [18, 21] }].` }
-  const rows = []
-  const used = new Set()
-  for (const item of list) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return { error: `${card.label}: each row is { "days": [...], "hours": [...] }.` }
-    const days = Array.isArray(item.days) ? item.days : []
-    const hours = Array.isArray(item.hours) ? item.hours : []
-    if ((item.days !== undefined && !Array.isArray(item.days)) || days.some((day) => !WEEKDAYS.some((w) => w.id === day))) return { error: `${card.label}: days are ${WEEKDAYS.map((w) => w.id).join(', ')}.` }
-    if ((item.hours !== undefined && !Array.isArray(item.hours)) || hours.some((hour) => !Number.isInteger(hour) || hour < 0 || hour > 23)) return { error: `${card.label}: hours are whole numbers from 0 to 23.` }
-    if (!days.length && !hours.length) continue
-    if (!days.length) return { error: `${card.label}: pick the days for ${hours.map(hourLabel).join(', ')}.` }
-    if (!hours.length) return { error: `${card.label}: pick the times for ${days.map((day) => WEEKDAYS.find((w) => w.id === day).label).join(', ')}.` }
-    const twice = days.find((day) => used.has(day))
-    if (twice) return { error: `${card.label}: ${WEEKDAYS.find((w) => w.id === twice).label} is in more than one row. Put each day in one row.` }
-    days.forEach((day) => used.add(day))
-    rows.push({ days: WEEKDAYS.map((w) => w.id).filter((id) => days.includes(id)), hours: [...new Set(hours)].sort((a, b) => a - b) })
+  // times: { utcOffset, peaks: [{ days, from, to }], levels: { day: [8 bars] } }. Earlier shapes ({ days, hours }, or a
+  // list of them) still read: each hour becomes a one-hour range, with no time zone recorded.
+  let value = raw
+  if (Array.isArray(raw) || (raw && typeof raw === 'object' && ('hours' in raw || 'days' in raw) && !('peaks' in raw))) {
+    const rows = Array.isArray(raw) ? raw : [raw]
+    value = { utcOffset: '', peaks: rows.flatMap((row) => (Array.isArray(row?.hours) ? row.hours : []).map((hour) => ({ days: row.days, from: hour, to: hour + 1 }))) }
   }
-  if (rows.length > TIME_ROWS_MAX) return { error: `${card.label}: at most ${TIME_ROWS_MAX} rows.` }
-  // In week order, by each row's first day.
-  rows.sort((a, b) => WEEKDAYS.findIndex((w) => w.id === a.days[0]) - WEEKDAYS.findIndex((w) => w.id === b.days[0]))
-  return { value: rows.length ? rows : null }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { error: `${card.label}: send { "utc_offset": "+08:00", "peaks": [{ "days": ["tue"], "from": 3, "to": 6 }] }.` }
+  const utcOffset = value.utcOffset ?? value.utc_offset ?? ''
+  if (utcOffset && !UTC_OFFSETS.includes(utcOffset)) return { error: `${card.label}: the time zone must be one the apps list, like +08:00 (GMT+8).` }
+  const peaks = []
+  for (const item of Array.isArray(value.peaks) ? value.peaks : []) {
+    if (!item || typeof item !== 'object') return { error: `${card.label}: each row is { "days": [...], "from": 3, "to": 6 }.` }
+    const days = Array.isArray(item.days) ? item.days : []
+    const blank = !days.length && (item.from === null || item.from === undefined || item.from === '') && (item.to === null || item.to === undefined || item.to === '')
+    if (blank) continue
+    if (days.some((day) => !WEEKDAYS.some((w) => w.id === day))) return { error: `${card.label}: days are ${WEEKDAYS.map((w) => w.id).join(', ')}.` }
+    if (!days.length) return { error: `${card.label}: pick the days for each time range.` }
+    if (!Number.isInteger(item.from) || !Number.isInteger(item.to) || item.from < 0 || item.from > 23 || item.to < 1 || item.to > 24) return { error: `${card.label}: pick a start and end time for ${days.map((d) => WEEKDAYS.find((w) => w.id === d).label).join(', ')}.` }
+    if (item.to <= item.from) return { error: `${card.label}: ${clockLabel(item.to)} is before ${clockLabel(item.from)}. Times run from 12 AM to 12 AM (midnight at the end of the day).` }
+    peaks.push({ days: WEEKDAYS.map((w) => w.id).filter((id) => days.includes(id)), from: item.from, to: item.to })
+  }
+  for (const [i, a] of peaks.entries()) {
+    for (const b of peaks.slice(i + 1)) {
+      const day = a.days.find((d) => b.days.includes(d))
+      if (day && a.from < b.to && b.from < a.to) return { error: `${card.label}: two ranges overlap on ${WEEKDAYS.find((w) => w.id === day).label}. Make each day’s times separate.` }
+    }
+  }
+  if (peaks.length > TIME_ROWS_MAX) return { error: `${card.label}: at most ${TIME_ROWS_MAX} rows.` }
+  peaks.sort((a, b) => WEEKDAYS.findIndex((w) => w.id === a.days[0]) - WEEKDAYS.findIndex((w) => w.id === b.days[0]) || a.from - b.from)
+  const levels = {}
+  if (value.levels !== undefined && value.levels !== null) {
+    if (typeof value.levels !== 'object' || Array.isArray(value.levels)) return { error: `${card.label}: levels are by day, e.g. { "sun": [80, 81, 82, 77, 50, 22, 23, 64] }.` }
+    for (const [day, bars] of Object.entries(value.levels)) {
+      if (!WEEKDAYS.some((w) => w.id === day)) return { error: `${card.label}: days are ${WEEKDAYS.map((w) => w.id).join(', ')}.` }
+      if (bars === null) continue
+      if (!Array.isArray(bars) || bars.length !== ACTIVITY_BUCKETS.length) return { error: `${card.label}: each day has ${ACTIVITY_BUCKETS.length} bars (12a to 9p).` }
+      if (bars.some((bar) => bar !== null && (typeof bar !== 'number' || !Number.isFinite(bar) || bar < 0 || bar > 100))) return { error: `${card.label}: each bar is a % of the tallest bar, from 0 to 100.` }
+      if (bars.some((bar) => bar !== null)) levels[day] = bars.map((bar) => (bar === null ? null : Math.round(bar)))
+    }
+  }
+  const out = { ...(utcOffset && { utcOffset }), peaks, ...(Object.keys(levels).length && { levels: Object.fromEntries(WEEKDAYS.filter((w) => levels[w.id]).map((w) => [w.id, levels[w.id]])) }) }
+  return { value: peaks.length || out.levels ? out : null }
 }
 
 /** The recorded cards, cleaned, keeping only the platform's ones. */

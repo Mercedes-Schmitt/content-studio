@@ -5,6 +5,9 @@ import {
   publicationsOfAccount, unlinkedPublications,
 } from '../../shared/accounts.mjs'
 import { ApiError, fieldError } from './fields.mjs'
+import { PLATFORMS } from '../../shared/plannerFields.mjs'
+
+const PLATFORM_ORDER = PLATFORMS.map((platform) => platform.id)
 
 const CONTROL = ['mode', 'preview_token', 'user_approved', 'exclude']
 export const ACCOUNT_STATUSES = ['active', 'archived']
@@ -120,7 +123,9 @@ export function planAccountCreate(body, rows, { newId, now, exclude = [], checkT
   const handle = cleanHandle(body.handle)
   const card = { id: newId(), kind: 'account', title: handle, platform: body.platform, handle, displayName: optional.displayName || '', profileUrl: optional.profileUrl || '', archived: false, archivedAt: '', notes: '', priority: 'medium', created: now, updated: now }
   const links = link === true
-    ? unlinkedPublications(cards, body.platform).map(({ card: idea, platform }) => ({ change_id: `link.${refOf(rows, idea.id) || idea.id}.${platform}`, idea, platform }))
+    ? unlinkedPublications(cards, body.platform).map(({ card: idea, platform }) => ({ change_id: `link.${refOf(rows, idea.id) || idea.id}.${platform}`, ref: refOf(rows, idea.id) || '', idea, platform }))
+      // By reference (IDEA-001 first), then platform order, so the preview always lists them the same way.
+      .sort((a, b) => a.ref.localeCompare(b.ref, undefined, { numeric: true }) || PLATFORM_ORDER.indexOf(a.platform) - PLATFORM_ORDER.indexOf(b.platform))
     : []
   return { card, first, links, kept: links.filter((item) => !exclude.includes(item.change_id)), changeIds: links.map((item) => item.change_id) }
 }

@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { ARTICLE_STATUSES } from '../server/api/articles.mjs'
 import { ACCOUNT_STATUSES } from '../server/api/accounts.mjs'
 import { ACCOUNT_PLATFORMS, DISPLAY_NAME_MAX, HANDLE_MAX, PROFILE_URL_MAX } from '../shared/accounts.mjs'
-import { ACCOUNT_METRICS, ACCOUNT_NOTES_MAX, ACCOUNT_SOURCES, BREAKDOWNS, INTERACTIONS, RANKED_MAX, RANKED_NAME_MAX, WEEKDAYS } from '../shared/accountAnalytics.mjs'
+import { ACCOUNT_METRICS, ACCOUNT_NOTES_MAX, ACCOUNT_SOURCES, ACTIVITY_BUCKETS, BREAKDOWNS, INTERACTIONS, RANKED_MAX, RANKED_NAME_MAX, UTC_OFFSETS, WEEKDAYS } from '../shared/accountAnalytics.mjs'
 import { IDEA_FIELDS, GROUPS, PROTECTED_FIELDS, SUMMARY_FIELDS } from '../server/api/fields.mjs'
 import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, REEL_DISTRIBUTIONS, URL_MAX } from '../shared/publishing.mjs'
 import { PLATFORMS } from '../shared/plannerFields.mjs'
@@ -184,6 +184,12 @@ const idempotencyHeader = (required) => ({ name: 'Idempotency-Key', in: 'header'
 const ACCOUNT_PLATFORM_IDS_LIST = ACCOUNT_PLATFORMS.map((item) => item.id)
 function breakdownSchema(card) {
   const where = `Platforms: ${platformsOfMetric(card)}.`
+  if (card.byPlatform?.instagram?.kind === 'matrix') {
+    // Instagram: counts by followers and non-followers; other platforms: percentages.
+    const ids = [...new Set([...card.options, ...Object.values(card.optionsByPlatform || {}).flat()].map((option) => option.id))]
+    const counts = { type: 'object', additionalProperties: false, properties: Object.fromEntries(card.byPlatform.instagram.columns.map((column) => [column.id, { type: ['integer', 'null'], minimum: 0 }])) }
+    return { type: ['object', 'null'], description: `${card.label}. Instagram: view counts per content type split into followers and non_followers, e.g. { "reels": { "followers": 1200, "non_followers": 8400 } }. YouTube: percent of views per content type. ${where}`, additionalProperties: false, properties: Object.fromEntries(ids.map((id) => [id, { anyOf: [{ type: 'number', minimum: 0, maximum: 100 }, counts, { type: 'null' }] }])) }
+  }
   if (card.kind === 'shares') {
     const ids = [...new Set([...card.options, ...Object.values(card.optionsByPlatform || {}).flat()].map((option) => option.id))]
     return { type: ['object', 'null'], description: `${card.label}: percent per option. ${where}`, additionalProperties: false, properties: Object.fromEntries(ids.map((id) => [id, { type: ['number', 'null'], minimum: 0, maximum: 100 }])) }
@@ -195,7 +201,15 @@ function breakdownSchema(card) {
   if (card.kind === 'ranked') {
     return { type: ['array', 'null'], maxItems: RANKED_MAX, description: `${card.label}, most first. ${where}`, items: { type: 'object', additionalProperties: false, required: ['name', 'percent'], properties: { name: { type: 'string', maxLength: RANKED_NAME_MAX }, percent: { type: ['number', 'null'], minimum: 0, maximum: 100 } } } }
   }
-  return { type: ['array', 'null'], maxItems: 7, description: `${card.label}: rows of days, each with its busiest hours (0-23, studio time); each day in one row only, e.g. [{ "days": ["sat", "sun"], "hours": [18, 21] }, { "days": ["mon"], "hours": [12] }]. ${where}`, items: { type: 'object', additionalProperties: false, required: ['days', 'hours'], properties: { days: { type: 'array', minItems: 1, items: { type: 'string', enum: WEEKDAYS.map((day) => day.id) } }, hours: { type: 'array', minItems: 1, items: { type: 'integer', minimum: 0, maximum: 23 } } } } }
+  const day = { type: 'string', enum: WEEKDAYS.map((item) => item.id) }
+  return {
+    type: ['object', 'null'], additionalProperties: false, description: `${card.label}, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. ${where}`,
+    properties: {
+      utc_offset: { type: ['string', 'null'], enum: [...UTC_OFFSETS, null], description: 'The time zone the app says the times are in: "+08:00" for GMT+8.' },
+      peaks: { type: 'array', description: 'Most active times: days with a range, from (0-23) up to to (1-24; 24 = midnight). Ranges can’t overlap on the same day.', items: { type: 'object', additionalProperties: false, required: ['days', 'from', 'to'], properties: { days: { type: 'array', minItems: 1, items: day }, from: { type: 'integer', minimum: 0, maximum: 23 }, to: { type: 'integer', minimum: 1, maximum: 24 } } } },
+      levels: { type: ['object', 'null'], description: `Optional histogram: for each day, ${ACTIVITY_BUCKETS.length} bars (12a, 3a, 6a, 9a, 12p, 3p, 6p, 9p), each as % of the tallest bar (0-100) or null.`, additionalProperties: false, properties: Object.fromEntries(WEEKDAYS.map((item) => [item.id, { type: ['array', 'null'], minItems: ACTIVITY_BUCKETS.length, maxItems: ACTIVITY_BUCKETS.length, items: { type: ['number', 'null'], minimum: 0, maximum: 100 } }])) },
+    },
+  }
 }
 const platformsOfMetric = (metric) => Object.entries(metric.platforms).filter(([, how]) => how !== 'legacy').map(([id, how]) => (how === 'yes' ? id : `${id} (if shown)`)).join(', ')
 const ACCOUNT_SNAPSHOT_INPUT = {
