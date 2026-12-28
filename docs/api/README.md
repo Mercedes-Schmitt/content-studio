@@ -22,6 +22,7 @@ create and develop them. Content Studio stays the single source of truth: the AP
 | POST | `/backlog/rank` | Move one or more ideas to positions in the backlog (preview the new order, then commit) |
 | POST | `/analytics/snapshots` | Record several snapshots across ideas at once (one preview and approval, all or nothing) |
 | GET | `/content-metadata` | Allowed values, limits, your series and the destinations you've used |
+| GET | `/blog-articles` | Blog stories (draft, scheduled, published) with dates, what blocks a draft and the linked idea |
 | POST | `/series` | Create a series, or get the existing one with that name (preview, then commit) |
 
 Not supported, on purpose: deleting ideas or analytics snapshots, renaming or deleting series (do those on the website), publishing to social
@@ -135,6 +136,10 @@ Content-Type: application/json
   with different scopes. New optional metrics: `retention_3s_percent`, `completion_rate_percent`, `link_clicks`. New
   calculated rates: `engagement_rate_by_reach` and `utility_actions_per_1000`; each rate now has `value` and `unit`
   (`percent` or `per_1000_views`), and `value_percent` stays for percentages.
+- Blog articles (Dec 28): `GET /blog-articles` lists every story in the site repo, unpublished first, with `status`
+  (`draft`, `scheduled`, `published`), `date`, `publish_at` (scheduled time, studio time), `needs_fact_check`, `ready`,
+  `blocking` (what still stops a draft), `url` once live, and `linked_idea`. Filter with `?status=draft,scheduled`.
+  Read-only: publishing and scheduling stay on the website. The hidden draft preview address is never returned.
 - Backlog ranking: `POST /backlog/rank` with `{ "moves": [{ "idea": "IDEA-012", "position": 1 }, ...] }` puts each idea at
   an exact position (1 = top) in the active backlog: ideas not yet posted on all their platforms. Fully posted ideas
   aren't ranked (their `rank` is null) and can't be moved. Other ideas keep their relative order and shift around the

@@ -3,6 +3,7 @@
 //   npm run api:docs          writes the file
 //   npm run api:docs -- --check  fails if the committed file is out of date (run by the tests)
 import { readFileSync, writeFileSync } from 'node:fs'
+import { ARTICLE_STATUSES } from '../server/api/articles.mjs'
 import { IDEA_FIELDS, GROUPS, PROTECTED_FIELDS, SUMMARY_FIELDS } from '../server/api/fields.mjs'
 import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, REEL_DISTRIBUTIONS, URL_MAX } from '../shared/publishing.mjs'
 import { PLATFORMS } from '../shared/plannerFields.mjs'
@@ -239,6 +240,7 @@ export function buildSpec() {
         'An idea can be for any number of platforms (platforms: a list of ids, e.g. ["tiktok", "blog"]); it is still one idea with one phase, post date, caption, script and shot list. The older single "platform" field is still accepted on writes (deprecated) and never removes a platform.',
         'Each platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.',
         'Performance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea\'s other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Several snapshots across ideas can be recorded together with POST /api/v1/analytics/snapshots (one preview and approval, all or nothing). Deleting a snapshot is done on the website.',
+        'Blog articles (the stories themselves, in the site repo) are listed read-only by GET /api/v1/blog-articles: status (draft, scheduled, published), dates, what blocks a draft, and the linked idea. Publishing or scheduling an article is done on the website.',
         'Blog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata).',
       ].join('\n\n'),
     },
@@ -370,6 +372,13 @@ export function buildSpec() {
           responses: { 200: json({ oneOf: [ref('AnalyticsUpdatePreview'), ref('AnalyticsCommit')] }), ...errors(400, 401, 403, 404, 409, 413, 429, 500, 503) },
         },
       },
+      '/api/v1/blog-articles': {
+        get: {
+          operationId: 'listBlogArticles', summary: 'Blog articles in the site repo: drafts, scheduled and published stories with their dates, what still blocks a draft, and the linked idea. Read-only.',
+          parameters: [{ name: 'status', in: 'query', required: false, description: `Comma-separated: ${ARTICLE_STATUSES.join(', ')}. Default: all.`, schema: { type: 'string' } }],
+          responses: { 200: json(ref('BlogArticleList')), ...errors(400, 401, 429, 500, 503) },
+        },
+      },
       '/api/v1/content-metadata': {
         get: { operationId: 'getContentMetadata', summary: 'Allowed values, limits, series and destinations used so far.', responses: { 200: json(ref('Metadata')), ...errors(401, 429, 500, 503) } },
       },
@@ -396,6 +405,28 @@ export function buildSpec() {
         IdeaDetail: {
           type: 'object', additionalProperties: false, required: ['id', 'ref', 'rank', 'version', 'created_at', 'updated_at'],
           properties: { id: { type: 'string' }, ref: { type: ['string', 'null'] }, rank: { type: ['integer', 'null'], description: 'Position in the active backlog (1 = top); null once posted on all its platforms.' }, version: { type: 'integer' }, created_at: { type: 'string', format: 'date-time' }, updated_at: { type: 'string', format: 'date-time' }, ...Object.fromEntries(GROUPS.map((group) => [group, groupSchema(group)])) },
+        },
+        BlogArticleList: {
+          type: 'object', additionalProperties: false, required: ['timezone', 'items'],
+          properties: {
+            timezone: { type: 'string', description: 'The time zone publish_at is in.' },
+            items: { type: 'array', description: 'Unpublished first (oldest date first), then published (newest first).', items: {
+              type: 'object', additionalProperties: false,
+              required: ['slug', 'title', 'status', 'url', 'date', 'publish_at', 'needs_fact_check', 'ready', 'blocking', 'linked_idea'],
+              properties: {
+                slug: { type: 'string', description: 'The story’s file name; the same value as an idea’s publishing.blog_article.slug.' },
+                title: { type: ['string', 'null'] },
+                status: { type: 'string', enum: ARTICLE_STATUSES, description: 'draft: not published and no publish time; scheduled: publishes automatically at publish_at; published: live.' },
+                url: { type: ['string', 'null'], description: 'The live address; null until published.' },
+                date: { type: ['string', 'null'], description: 'The story’s date (YYYY-MM-DD): the published date once live, otherwise the date in the draft.' },
+                publish_at: { type: ['string', 'null'], description: 'Scheduled publish time (YYYY-MM-DDTHH:MM, in timezone); null unless scheduled.' },
+                needs_fact_check: { type: 'boolean', description: 'The facts still need confirming before publishing (always false once published).' },
+                ready: { type: 'boolean', description: 'Nothing in blocking (always true once published).' },
+                blocking: { type: 'array', items: { type: 'string' }, description: 'What still stops a draft being published, e.g. "2 photo placeholders left".' },
+                linked_idea: { type: ['object', 'null'], additionalProperties: false, required: ['id', 'ref', 'title'], properties: { id: { type: 'string' }, ref: { type: ['string', 'null'] }, title: { type: 'string' } } },
+              },
+            } },
+          },
         },
         Change: changeSchema,
         CreatePreview: {
