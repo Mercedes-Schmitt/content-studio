@@ -126,7 +126,7 @@ const CITIES_BY_COUNTRY = {
   Ukraine: ['Kyiv', 'Kharkiv', 'Odesa', 'Lviv', 'Dnipro'],
   'United Arab Emirates': ['Dubai', 'Abu Dhabi', 'Sharjah'],
   'United Kingdom': ['London', 'Birmingham', 'Manchester', 'Glasgow', 'Liverpool', 'Leeds', 'Edinburgh', 'Bristol', 'Sheffield', 'Newcastle upon Tyne', 'Cardiff', 'Belfast', 'Nottingham', 'Leicester', 'Brighton', 'Oxford', 'Cambridge'],
-  'United States': ['New York', 'Los Angeles', 'Chicago', 'Houston', 'Phoenix', 'Philadelphia', 'San Antonio', 'San Diego', 'Dallas', 'Austin', 'San Jose', 'San Francisco', 'Seattle', 'Denver', 'Washington', 'Boston', 'Nashville', 'Las Vegas', 'Portland', 'Miami', 'Atlanta', 'Orlando', 'Tampa', 'Minneapolis', 'New Orleans', 'Honolulu', 'Charlotte', 'Detroit', 'Salt Lake City', 'Sacramento', 'Pittsburgh', 'Baltimore', 'Columbus', 'Indianapolis', 'Kansas City', 'Raleigh', 'Jacksonville', 'Fort Worth', 'St. Louis', 'Cleveland'],
+  'United States': ['New York', 'Los Angeles', 'Chicago', 'Houston', 'Phoenix', 'Philadelphia', 'San Antonio', 'San Diego', 'Dallas', 'Austin', 'San Jose', 'San Francisco', 'Seattle', 'Denver', 'Washington', 'Boston', 'Nashville', 'Las Vegas', 'Portland', 'Miami', 'Atlanta', 'Orlando', 'Tampa', 'Minneapolis', 'New Orleans', 'Honolulu', 'Charlotte', 'Detroit', 'Salt Lake City', 'Sacramento', 'Pittsburgh', 'Baltimore', 'Columbus', 'Indianapolis', 'Kansas City', 'Raleigh', 'Jacksonville', 'Fort Worth', 'St. Louis', 'Cleveland', 'Tallahassee', 'Riviera Beach', 'West Palm Beach', 'Gainesville', 'Fort Lauderdale', 'St. Petersburg', 'Pensacola', 'Boca Raton', 'Jupiter', 'Fort Myers', 'Sarasota', 'Key West'],
   Uruguay: ['Montevideo', 'Punta del Este'],
   Uzbekistan: ['Tashkent', 'Samarkand'],
   Venezuela: ['Caracas', 'Maracaibo', 'Valencia'],

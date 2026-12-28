@@ -546,12 +546,25 @@ function readPercent(text, label) {
   const value = Number(clean)
   return Number.isFinite(value) ? { value } : { error: `${label}: type a percentage like 45 or 45%.` }
 }
+// A histogram bar as the app shows it: "1240", "1,240" or "1.2K"; '' stays empty.
+function readCount(text, label) {
+  const clean = String(text ?? '').trim().replace(/[,\s]/g, '').toLowerCase()
+  if (!clean) return { value: null }
+  const match = clean.match(/^(\d+(?:\.\d+)?)([km])?$/)
+  return match ? { value: Math.round(Number(match[1]) * ({ k: 1e3, m: 1e6 }[match[2]] || 1)) } : { error: `${label}: type a number like 1240 or 1.2K.` }
+}
+// Bar heights for a preview or chart: each value as a share of the largest one (0 when nothing is typed yet).
+function barHeights(values) {
+  const numbers = values.map((value) => readCount(value, '').value ?? null)
+  const top = Math.max(0, ...numbers.filter((n) => n !== null))
+  return numbers.map((n) => (top && n !== null ? (n / top) * 100 : 0))
+}
 /** A card's boxes as values checkBreakdown understands. */
 function readCardInput(card, input) {
   if (card.kind === 'clock') {
     const levels = []
     for (const [hour, text] of input.levels.entries()) {
-      const read = readPercent(text, `${card.label} (${clockLabel(hour)} bar)`)
+      const read = readCount(text, `${card.label} (${clockLabel(hour)} bar)`)
       if (read.error) return read
       levels.push(read.value)
     }
@@ -595,7 +608,7 @@ function readCardInput(card, input) {
   for (const day of WEEKDAYS) {
     const bars = []
     for (const text of input.levels[day.id]) {
-      const read = readPercent(text, `${card.label} (${day.label} histogram)`)
+      const read = readCount(text, `${card.label} (${day.label} histogram)`)
       if (read.error) return read
       bars.push(read.value)
     }
@@ -668,7 +681,7 @@ function CardInput({ card, value, onChange }) {
 }
 
 // TikTok's most active times: one 24-hour chart for the whole last 7 days, in 15-minute steps. Recorded as the time
-// zone, the peak times (to the quarter hour), and optionally a bar per hour as % of the tallest.
+// zone, the peak times (to the quarter hour), and optionally a bar per hour (the numbers the app shows).
 function ClockTimesInput({ title, value, onChange }) {
   const setPeak = (index, peak) => onChange({ ...value, peaks: value.peaks.map((item, i) => (i === index ? peak : item)) })
   const setBar = (hour, text) => onChange({ ...value, levels: value.levels.map((bar, i) => (i === hour ? text : bar)) })
@@ -704,10 +717,10 @@ function ClockTimesInput({ title, value, onChange }) {
       </div>
       <div className="times-section">
         <span className="times-section-title">Hourly chart (optional)</span>
-        <p className="field-hint">Each hour’s bar as a % of the tallest bar (the tallest is 100).</p>
+        <p className="field-hint">Each hour’s number, as the app shows it (like 1240 or 1.2K). The bars scale to the biggest one.</p>
         <div className="histogram-input hourly">
-          {value.levels.map((bar, hour) => {
-            const height = Math.max(0, Math.min(100, Number(String(bar).replace('%', '')) || 0))
+          {value.levels.map((bar, hour, all) => {
+            const height = barHeights(all)[hour]
             return (
               <label key={hour}>
                 <span className="histogram-bar" aria-hidden="true"><span style={{ height: `${height}%` }} /></span>
@@ -774,7 +787,7 @@ function ActiveTimesInput({ card, title, value, onChange }) {
       </div>
       <div className="times-section">
         <span className="times-section-title">Histogram (optional)</span>
-        <p className="field-hint">Pick a day, then each bar’s height as a % of the tallest bar (the tallest is 100).</p>
+        <p className="field-hint">Pick a day, then type each bar’s number as the app shows it (like 1240 or 1.2K). The bars scale to the biggest one.</p>
         <div className="time-pills day-tabs" role="group" aria-label="Histogram day">
           {WEEKDAYS.map((weekday) => {
             const filled = value.levels[weekday.id].some((bar) => bar !== '')
@@ -783,7 +796,7 @@ function ActiveTimesInput({ card, title, value, onChange }) {
         </div>
         <div className="histogram-input">
           {ACTIVITY_BUCKETS.map((hour, i) => {
-            const height = Math.max(0, Math.min(100, Number(String(bars[i]).replace('%', '')) || 0))
+            const height = barHeights(bars)[i]
             return (
               <label key={hour}>
                 <span className="histogram-bar" aria-hidden="true"><span style={{ height: `${height}%` }} /></span>
@@ -820,8 +833,8 @@ function BreakdownCards({ account, breakdowns, section }) {
               {value.levels && (
                 <div className="hour-chart" role="img" aria-label={`Activity by hour: ${value.levels.map((bar, hour) => (bar === null ? null : `${clockLabel(hour)} ${bar}`)).filter(Boolean).join(', ')}`}>
                   {value.levels.map((bar, hour) => (
-                    <span key={hour} className="hour-col" title={`${clockLabel(hour)}: ${bar ?? '—'}`}>
-                      <span className="hour-bar"><span className={bar !== null && bar === top ? 'peak' : ''} style={{ height: `${bar ?? 0}%` }} /></span>
+                    <span key={hour} className="hour-col" title={`${clockLabel(hour)}: ${bar === null ? '—' : bar.toLocaleString('en-US')}`}>
+                      <span className="hour-bar"><span className={bar !== null && bar === top ? 'peak' : ''} style={{ height: `${top && bar !== null ? (bar / top) * 100 : 0}%` }} /></span>
                       <span className="hour-label" aria-hidden="true">{hour % 3 === 0 ? bucketLabel(hour) : ' '}</span>
                     </span>
                   ))}
@@ -832,6 +845,7 @@ function BreakdownCards({ account, breakdowns, section }) {
         }
         if (card.kind === 'times') {
           const days = WEEKDAYS.filter((weekday) => value.levels?.[weekday.id])
+          const weekTop = Math.max(0, ...days.flatMap((weekday) => value.levels[weekday.id].filter((bar) => bar !== null)))
           return (
             <div key={card.key} className={`breakdown-card${days.length ? ' breakdown-matrix' : ''}`}>
               <h4>{card.label}{value.utcOffset ? <span className="muted"> · {offsetLabel(value.utcOffset)}</span> : ''}</h4>
@@ -850,7 +864,7 @@ function BreakdownCards({ account, breakdowns, section }) {
                     <tbody>
                       {days.map((weekday) => (
                         <tr key={weekday.id}><th scope="row">{weekday.label}</th>{value.levels[weekday.id].map((bar, i) => (
-                          <td key={ACTIVITY_BUCKETS[i]} style={bar === null ? undefined : { '--level': bar / 100 }} className={bar === null ? 'empty' : undefined}>{bar === null ? '—' : bar}</td>
+                          <td key={ACTIVITY_BUCKETS[i]} style={bar === null ? undefined : { '--level': weekTop ? bar / weekTop : 0 }} className={bar === null ? 'empty' : undefined}>{bar === null ? '—' : bar.toLocaleString('en-US')}</td>
                         ))}</tr>
                       ))}
                     </tbody>

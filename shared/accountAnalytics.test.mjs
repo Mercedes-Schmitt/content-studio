@@ -129,7 +129,8 @@ test('audience and content cards differ by platform and are checked', async () =
   assert.deepEqual(checkBreakdown(times, { peaks: [{ days: ['tue'], from: 3, to: 6 }, { days: ['tue'], from: 6, to: 9 }] }).value.peaks.length, 2) // back to back is fine
   assert.match(checkBreakdown(times, { peaks: [{ days: [], from: 3, to: 6 }] }).error, /pick the days/)
   assert.match(checkBreakdown(times, { peaks: [], levels: { sun: [1, 2, 3] } }).error, /8 bars/)
-  assert.match(checkBreakdown(times, { peaks: [], levels: { sun: [1, 2, 3, 4, 5, 6, 7, 101] } }).error, /0 to 100/)
+  assert.deepEqual(checkBreakdown(times, { peaks: [], levels: { sun: [1240, 980, 0, 4, 5, 6, 7, 12000] } }).value.levels.sun, [1240, 980, 0, 4, 5, 6, 7, 12000]) // raw numbers, as the app shows them
+  assert.match(checkBreakdown(times, { peaks: [], levels: { sun: [1, 2, 3, 4, 5, 6, 7, 1.5] } }).error, /whole number/)
   // The earlier shape (days with single hours) still reads.
   assert.deepEqual(checkBreakdown(times, [{ days: ['sat'], hours: [18] }]).value, { peaks: [{ days: ['sat'], from: 18, to: 19 }] })
   // Interactions by content type: whole-number counts per content type and interaction.
@@ -186,7 +187,7 @@ test('TikTok snapshot view: Overview, Viewers and Followers, with its own number
   assert.match(checkBreakdown(clock, { peaks: [{ from: '20:10', to: '21:00' }] }).error, /quarter hour/)
   assert.match(checkBreakdown(clock, { peaks: [{ from: '21:00', to: '20:00' }] }).error, /8:00 PM is before 9:00 PM/)
   assert.match(checkBreakdown(clock, { peaks: [{ from: '20:00', to: '21:00' }, { from: '20:30', to: '22:00' }] }).error, /overlap/)
-  assert.equal(checkBreakdown(clock, { peaks: [], levels: Array.from({ length: 24 }, (_, h) => (h === 21 ? 100 : 40)) }).value.levels[21], 100)
+  assert.equal(checkBreakdown(clock, { peaks: [], levels: Array.from({ length: 24 }, (_, h) => (h === 21 ? 3400 : 400)) }).value.levels[21], 3400) // raw numbers, not percentages
   assert.match(checkBreakdown(clock, { peaks: [], levels: [1, 2] }).error, /24 hourly bars/)
 })
 
@@ -201,4 +202,14 @@ test('YouTube snapshot view: views, likes and shares; audience by age, gender an
   assert.match(checkBreakdown(cards.find((c) => c.key === 'topCountries'), [{ name: 'Atlantis', percent: 5 }]).error, /isn’t a country/)
   // Subscribers saved before stay.
   assert.deepEqual(clean([{ id: 's', capturedAt: '2026-12-20T09:00', metrics: { followers: 900, views: 50 } }], 'youtube')[0].metrics, { followers: 900, views: 50 })
+})
+
+test('Florida cities you need are on the list', async () => {
+  const { findCity } = await import('./places.mjs')
+  assert.equal(findCity('tallahassee, united states'), 'Tallahassee, United States')
+  assert.equal(findCity('Riviera Beach, United States'), 'Riviera Beach, United States')
+  assert.equal(findCity('West Palm Beach, United States'), 'West Palm Beach, United States')
+  const { breakdownsFor, checkBreakdown } = await import('./accountAnalytics.mjs')
+  const cities = breakdownsFor('instagram').find((c) => c.key === 'topCities')
+  assert.deepEqual(checkBreakdown(cities, [{ name: 'Tallahassee', percent: 3 }, { name: 'West Palm Beach', percent: 2 }]).value, [{ name: 'Tallahassee, United States', percent: 3 }, { name: 'West Palm Beach, United States', percent: 2 }])
 })
