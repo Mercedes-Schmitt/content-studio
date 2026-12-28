@@ -4,6 +4,7 @@ import { cleanCards } from '../planner.mjs'
 import { IDEA_DEFAULTS, EXTRA_DEFAULTS, RANK_STEP, bottomRank, matchesSearch, rankNumbers, seriesNameProblem } from '../../shared/ideaBank.mjs'
 import { PRIORITIES, isDonePhase } from '../../shared/plannerFields.mjs'
 import { analyticsConflicts } from '../../shared/analytics.mjs'
+import { accountPlatformFor, accountsForPublication, withAutoAccounts } from '../../shared/accounts.mjs'
 import { IDEA_PUBLICATION_STATUSES, applyPhase, ideaPublicationStatus, setPublication, syncPhase } from '../../shared/publishing.mjs'
 import { ApiError, FIELD, IDEA_FIELDS, PROTECTED_FIELDS, SUMMARY_FIELDS, checkPublications, checkValue, dedupe, dupKey, fieldError, norm, publicationsOut } from './fields.mjs'
 
@@ -24,6 +25,7 @@ export function toRows(dbRows) {
   })
 }
 export const ideasOf = (rows) => rows.filter((row) => row.card.kind === 'content')
+export const accountsOfRows = (rows) => rows.filter((row) => row.card.kind === 'account').map((row) => row.card)
 export const seriesOfRows = (rows) => rows.filter((row) => row.card.kind === 'series').map((row) => ({ id: row.card.id, name: row.card.title })).sort((a, b) => a.name.localeCompare(b.name))
 
 /** Finds an idea by its internal id or its reference (IDEA-012, any case). */
@@ -37,7 +39,7 @@ export function findIdea(rows, idOrRef) {
 
 const ENUM_FILTERS = { platform: 'platforms', phase: 'phase', priority: 'priority', content_type: 'content_types', content_pillar: 'content_pillar', footage_status: 'footage_status', estimated_effort: 'estimated_effort' }
 const DATE_FILTERS = ['post_date_from', 'post_date_to', 'created_from', 'created_to', 'updated_from', 'updated_to']
-const OTHER_PARAMS = ['q', 'ref', 'destination', 'series_id', 'publication_status', 'scheduled', 'sort', 'order', 'limit', 'cursor', 'include_total', 'fields', 'updated_since']
+const OTHER_PARAMS = ['q', 'ref', 'destination', 'series_id', 'account_id', 'publication_status', 'scheduled', 'sort', 'order', 'limit', 'cursor', 'include_total', 'fields', 'updated_since']
 export const LIST_PARAMS = [...Object.keys(ENUM_FILTERS), ...DATE_FILTERS, ...OTHER_PARAMS]
 export const SORTS = { rank: (row) => row.position ?? Infinity, created: (row) => row.createdAt, updated: (row) => row.updatedAt, post_date: (row) => row.card.postDate || '', priority: (row) => PRIORITIES.findIndex((p) => p.id === row.card.priority) }
 const DATEISH = /^\d{4}-\d{2}-\d{2}(T[\d:.]+(Z|[+-]\d{2}:\d{2})?)?$/
@@ -50,7 +52,7 @@ export function parseListQuery(params) {
   const errors = []
   for (const key of params.keys()) if (!LIST_PARAMS.includes(key)) errors.push(fieldError(key, 'unknown_parameter', `Unknown parameter. Supported: ${LIST_PARAMS.join(', ')}.`))
   const get = (key) => params.get(key)?.trim() || ''
-  const query = { q: get('q'), ref: get('ref'), destination: get('destination'), seriesId: get('series_id'), enums: {}, dates: {} }
+  const query = { q: get('q'), ref: get('ref'), destination: get('destination'), seriesId: get('series_id'), accountId: get('account_id'), enums: {}, dates: {} }
 
   for (const [param, fieldName] of Object.entries(ENUM_FILTERS)) {
     if (!get(param)) continue
@@ -83,7 +85,7 @@ export function parseListQuery(params) {
   if (unknownFields.length) errors.push(fieldError('fields', 'invalid_value', `Unknown fields: ${unknownFields.join(', ')}. Supported: ${SUMMARY_FIELDS.join(', ')}.`))
 
   // The cursor remembers where the last page ended, and the filters and sort it was for.
-  query.signature = b64(JSON.stringify([query.q, query.ref, query.destination, query.seriesId, query.enums, query.dates, query.scheduled, query.publication, query.sort, query.order]))
+  query.signature = b64(JSON.stringify([query.q, query.ref, query.destination, query.seriesId, query.accountId, query.enums, query.dates, query.scheduled, query.publication, query.sort, query.order]))
   if (get('cursor')) {
     try {
       const cursor = JSON.parse(unb64(get('cursor')))
@@ -105,6 +107,8 @@ export function matchesListQuery(row, query, seriesNames) {
   if (query.q && !matchesSearch({ ...card, ref: row.ref }, query.q, seriesNames)) return false
   if (query.destination && norm(card.destination) !== norm(query.destination)) return false
   if (query.seriesId && (card.seriesId || 'none') !== query.seriesId) return false
+  // An account: ideas with at least one publication linked to it.
+  if (query.accountId && !card.platforms.some((platform) => card.publications?.[platform]?.account === query.accountId)) return false
   const value = { phase: card.phase, priority: card.priority, content_pillar: card.pillar, footage_status: card.footage, estimated_effort: card.effort }
   for (const [param, wanted] of Object.entries(query.enums)) {
     // Lists (an idea's platforms and content types) match if they have any of the values asked for.
@@ -174,6 +178,9 @@ function checkKeys(input, path, allowed) {
 
 const context = (rows, newId) => ({ seriesIds: new Set(rows.filter((row) => row.card.kind === 'series').map((row) => row.card.id)), newId })
 
+/** Platforms of the idea needing an account picked: several active accounts fit and none is linked. */
+export const accountsNeeded = (card, accounts) => card.platforms.filter((platform) => accountPlatformFor(platform) && !card.publications?.[platform]?.account && accountsForPublication(accounts, platform).length > 1)
+
 // ---- Creating ideas -----------------------------------------------------------------------------------------
 
 /**
@@ -215,10 +222,12 @@ export function planCreate(body, rows, { newId, today, now, exclude = [] }) {
       const wantsPosted = card.phase === 'posted' && card.platforms.length > 0
       if (wantsPosted) card.phase = 'scheduled'
       if ('publications' in input) {
-        const result = checkPublications(input.publications, `${path}publications`, { platforms: card.platforms, today })
+        const result = checkPublications(input.publications, `${path}publications`, { platforms: card.platforms, today, accounts: accountsOfRows(rows) })
         if (result.errors) errors.push(...result.errors)
         else for (const { platform, changes } of result.value) card = setPublication(card, platform, changes, today)
       }
+      // Each platform gets your account on its own when exactly one fits (shared/accounts.mjs).
+      card = withAutoAccounts(card, null, accountsOfRows(rows))
       card = syncPhase(wantsPosted ? applyPhase(card, 'posted', today) : card)
     }
     proposals.push({ change_id: String(index), card, allowDuplicate: input.allow_duplicate === true })
@@ -333,10 +342,12 @@ export function planUpdate(body, row, rows, { newId, now, today, exclude = [] })
   // every platform posted; otherwise Posted follows the platforms (see shared/publishing.mjs). Each platform whose
   // details end up different is one change, so it can be left out with "exclude": ["publications.tiktok"].
   if ('publications' in body) {
-    const result = checkPublications(body.publications, 'publications', { platforms: card.platforms, today })
+    const result = checkPublications(body.publications, 'publications', { platforms: card.platforms, today, accounts: accountsOfRows(rows), current: before })
     if (result.errors) errors.push(...result.errors)
     else for (const { platform, changes: fields } of result.value) if (!isOff(`publications.${platform}`)) card = setPublication(card, platform, fields, today)
   }
+  // A platform added in this update gets your account on its own when exactly one fits.
+  card = withAutoAccounts(card, before, accountsOfRows(rows))
   if ('phase' in body && !isOff('phase')) {
     const result = checkValue(FIELD.phase, body.phase, 'phase', ctx)
     if (result.error) errors.push(result.error)
@@ -345,8 +356,8 @@ export function planUpdate(body, row, rows, { newId, now, today, exclude = [] })
   } else card = syncPhase(card)
   // A platform with nothing recorded (not posted, no link) counts as no record, so adding a platform isn't a change.
   const outOf = (item, platform) => {
-    const entry = publicationsOut(item).find((one) => one.platform === platform)
-    return entry && (entry.status !== 'not-posted' || entry.url) ? entry : null
+    const entry = publicationsOut(item, accountsOfRows(rows)).find((one) => one.platform === platform)
+    return entry && (entry.status !== 'not-posted' || entry.url || entry.account_id) ? entry : null
   }
   for (const platform of card.platforms) {
     const was = outOf(before, platform)
@@ -375,7 +386,7 @@ export function planUpdate(body, row, rows, { newId, now, today, exclude = [] })
   }
 
   card.updated = now
-  const [clean] = cleanCards([...rows.filter((item) => item.card.kind === 'series').map((item) => item.card), card]).filter((item) => item.id === card.id)
+  const [clean] = cleanCards([...rows.filter((item) => ['series', 'account'].includes(item.card.kind)).map((item) => item.card), card]).filter((item) => item.id === card.id)
   return { card: clean, changes, skipped, changeIds: changes.map((change) => change.change_id) }
 }
 

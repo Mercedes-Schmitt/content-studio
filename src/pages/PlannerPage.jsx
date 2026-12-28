@@ -1,3 +1,4 @@
+import { withAutoAccounts } from '../../shared/accounts.mjs'
 import { useLayoutEffect, useMemo, useState } from 'react'
 import { bottomRank, moveIdea, rankBelow, rankNumbers, rankOrder, seriesNamesOf, withoutSeries } from '../../shared/ideaBank.mjs'
 import { PRIORITIES, blankIdea, duplicateOf, newId, now } from '../planner/bits.jsx'
@@ -57,7 +58,7 @@ export function PlannerPage({ route = '' }) {
   // The copy goes just below the original in the backlog.
   const duplicate = (card) => {
     const ideas = (cards || []).filter((item) => item.kind === 'content')
-    const copy = { ...duplicateOf(card), rank: rankBelow(ideas, card), created: now() }
+    const copy = withAutoAccounts({ ...duplicateOf(card), rank: rankBelow(ideas, card), created: now() }, null, cards)
     upsert(card, copy)
     openIdea(copy.id)
   }

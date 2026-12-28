@@ -6,7 +6,9 @@ import { supabaseConfig } from '../auth.mjs'
 import { destinationsOf } from '../../shared/ideaBank.mjs'
 import { localToday } from '../../shared/dates.mjs'
 import { ApiError, IDEA_FIELDS, detail, dupKey, metadataValues, summary } from './fields.mjs'
-import { findIdea, ideasOf, listIdeas, parseListQuery, planCreate, planSeries, planUpdate, seriesOfRows, toRows } from './ideas.mjs'
+import { accountsNeeded, accountsOfRows, findIdea, ideasOf, listIdeas, parseListQuery, planCreate, planSeries, planUpdate, seriesOfRows, toRows } from './ideas.mjs'
+import { accountOut, findAccount, listAccounts, parseAccountQuery, planAccountCreate, planAccountUpdate } from './accounts.mjs'
+import { accountLabel, accountPlatformFor, linkPublications } from '../../shared/accounts.mjs'
 import { modeOf, operationOf, sha256, signPreview, verifyCommit } from './preview.mjs'
 import { backlogSignature, planRerank } from './backlog.mjs'
 import { findSnapshot, parseAnalyticsQuery, planAnalyticsBatch, planAnalyticsCreate, planAnalyticsUpdate, platformAnalyticsOut, snapshotOut } from './analytics.mjs'
@@ -33,6 +35,7 @@ function fromDatabase(status, body) {
   if (code === 'P0429') return new ApiError(429, 'rate_limited', 'Too many requests. Wait a minute and try again.')
   if (code === 'P0410') return new ApiError(409, 'idempotency_conflict', 'This Idempotency-Key was already used for a different request.')
   if (code === 'P0404') return new ApiError(404, 'not_found', 'No idea with that id or reference.')
+  if (code === 'P0409' && message.startsWith('duplicate_account:')) return new ApiError(409, 'duplicate_account', 'An account with that handle is already set up on that platform.')
   if (code === 'P0409' && message.startsWith('duplicate:')) return new ApiError(409, 'duplicate', `An idea with the same title and destination exists${message.slice(10) ? ` (${message.slice(10)})` : ''}. Set allow_duplicate: true to create it anyway.`)
   if (code === 'P0409') return new ApiError(409, 'version_conflict', 'The idea changed since you read it. Get it again and preview the change again.')
   return new ApiError(500, 'server_error', 'Something went wrong on the server.')
@@ -113,7 +116,7 @@ export async function handleApi(request, env = {}, deps = {}) {
         const wrong = fields.filter((name) => !allowed.includes(name))
         if (wrong.length) throw new ApiError(400, 'invalid_request', `Unknown fields: ${wrong.join(', ')}.`, [{ field: 'fields', code: 'invalid_value', message: `Supported: ${allowed.join(', ')}.` }])
       }
-      return reply(200, detail(row, seriesNames, fields))
+      return reply(200, detail(row, seriesNames, fields, accountsOfRows(rows)))
     }
 
     if (method === 'GET' && path === '/api/v1/content-metadata') {
@@ -134,6 +137,20 @@ export async function handleApi(request, env = {}, deps = {}) {
       return reply(200, { id: row.card.id, ref: row.ref, version: row.version, timezone: timeZone, platforms: platforms.map((platform) => platformAnalyticsOut(row.card, platform, today)) })
     }
 
+    // Social media accounts (read): GET /api/v1/accounts and GET /api/v1/accounts/{id}.
+    const accountPath = path.match(/^\/api\/v1\/accounts\/([^/]+)$/)
+    if (method === 'GET' && path === '/api/v1/accounts') {
+      const query = parseAccountQuery(url.searchParams)
+      return reply(200, { items: listAccounts(await db.read(), query) })
+    }
+    if (method === 'GET' && accountPath) {
+      if ([...url.searchParams.keys()].length) throw new ApiError(400, 'invalid_request', 'No parameters are supported here.')
+      const rows = await db.read()
+      const found = findAccount(rows, decodeURIComponent(accountPath[1]))
+      if (!found) throw new ApiError(404, 'not_found', 'No account with that id.')
+      return reply(200, accountOut(found, rows, { withPublications: true }))
+    }
+
     // Blog articles in the site repo (read-only): GET /api/v1/blog-articles. The credential is checked first.
     if (method === 'GET' && path === '/api/v1/blog-articles') {
       const query = parseArticleQuery(url.searchParams)
@@ -149,10 +166,10 @@ export async function handleApi(request, env = {}, deps = {}) {
     const batch = path === '/api/v1/analytics/snapshots'
     // Moving ideas in the backlog: POST /api/v1/backlog/rank.
     const rerankPath = path === '/api/v1/backlog/rank'
-    const writes = (method === 'POST' && (path === '/api/v1/content-ideas' || path === '/api/v1/series' || batch || rerankPath)) || (method === 'PATCH' && one)
+    const writes = (method === 'POST' && (path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/accounts' || batch || rerankPath)) || (method === 'PATCH' && (one || accountPath))
       || (analytics && ((method === 'POST' && !analytics[2]) || (method === 'PATCH' && analytics[2])))
     if (!writes) {
-      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || path === '/api/v1/blog-articles' || one || analytics || batch || rerankPath
+      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || path === '/api/v1/blog-articles' || path === '/api/v1/accounts' || accountPath || one || analytics || batch || rerankPath
       throw new ApiError(known ? 405 : 404, known ? 'method_not_allowed' : 'not_found', known ? 'That method isn’t supported here.' : 'Unknown endpoint.')
     }
     const secret = env.STUDIO_API_PREVIEW_SECRET
@@ -176,8 +193,11 @@ export async function handleApi(request, env = {}, deps = {}) {
           mode: 'preview',
           preview_token: preview.token,
           expires_at: preview.expiresAt,
-          ideas: plan.proposals.map((p) => ({ change_id: p.change_id, proposed: summary({ card: p.card, ref: null, version: null }, ['title', 'destination', 'series_id', 'platforms', 'phase', 'priority', 'content_types', 'content_pillar', 'footage_status', 'estimated_effort', 'target_post_date', 'has_hooks', 'has_caption', 'has_script', 'has_shot_list']), ...(p.duplicates.length && { possible_duplicates: p.duplicates }) })),
-          ...(blocked.length && { warnings: blocked.map((p) => ({ change_id: p.change_id, code: 'possible_duplicate', message: 'Matches an existing idea. Leave it out with "exclude", or set allow_duplicate: true on it and preview again.' })) }),
+          ideas: plan.proposals.map((p) => ({ change_id: p.change_id, accounts: linkedAccountsOf(p.card, rows), proposed: summary({ card: p.card, ref: null, version: null }, ['title', 'destination', 'series_id', 'platforms', 'phase', 'priority', 'content_types', 'content_pillar', 'footage_status', 'estimated_effort', 'target_post_date', 'has_hooks', 'has_caption', 'has_script', 'has_shot_list']), ...(p.duplicates.length && { possible_duplicates: p.duplicates }) })),
+          ...((blocked.length || plan.proposals.some((p) => accountsNeeded(p.card, accountsOfRows(rows)).length)) && { warnings: [
+            ...blocked.map((p) => ({ change_id: p.change_id, code: 'possible_duplicate', message: 'Matches an existing idea. Leave it out with "exclude", or set allow_duplicate: true on it and preview again.' })),
+            ...plan.proposals.flatMap((p) => accountsNeeded(p.card, accountsOfRows(rows)).map((platform) => ({ change_id: p.change_id, code: 'account_needed', message: `There are several accounts for ${platform}, so none was linked. Send publications[].account_id to pick one (GET /api/v1/accounts lists them).` }))),
+          ] }),
           next_step: 'Show this to the person. If they approve, send the same request with "mode": "commit", this preview_token, "user_approved": true and an Idempotency-Key header.',
         })
       }
@@ -329,6 +349,64 @@ export async function handleApi(request, env = {}, deps = {}) {
       return reply(200, { mode: 'commit', id: item.id, ref: item.ref, version: item.version, snapshot: snapshotOut(plan.card, plan.platform, plan.snapshot), changed_fields: plan.changes.map((change) => change.field), ...(result.replayed && { replayed: true }) })
     }
 
+    // Adding an account (optionally linking the platform's existing publications in the same approval)
+    if (method === 'POST' && path === '/api/v1/accounts') {
+      const operation = operationOf('POST', 'accounts', body)
+      if (mode === 'preview') {
+        const plan = planAccountCreate(body, rows, { newId, now: nowIso })
+        const preview = await signPreview(secret, { credentialId: who.credential_id, operation, changeIds: plan.changeIds, now: nowMs })
+        const unlinked = plan.first && !plan.links.length ? linkCandidates(rows, plan.card.platform) : 0
+        return reply(200, {
+          mode: 'preview', preview_token: preview.token, expires_at: preview.expiresAt,
+          account: { platform: plan.card.platform, handle: plan.card.handle, display_name: plan.card.displayName || null, profile_url: plan.card.profileUrl || null },
+          first_for_platform: plan.first,
+          links: plan.links.map((item) => ({ change_id: item.change_id, idea_id: item.idea.id, ref: rows.find((r) => r.card.id === item.idea.id)?.ref || null, title: item.idea.title, platform: item.platform })),
+          ...(unlinked && { warnings: [{ code: 'existing_publications', message: `${unlinked} existing publication(s) on this platform aren't linked to an account. To link them to this account too, preview again with "link_existing_publications": true and show the person the list.` }] }),
+          next_step: 'Show this to the person (the account, and every publication it would be linked to). If they approve, send the same request with "mode": "commit", this preview_token, "user_approved": true and an Idempotency-Key header; leave out a link with "exclude": ["change_id"].',
+        })
+      }
+      if (!idemKey) throw new ApiError(400, 'idempotency_key_required', 'Send an Idempotency-Key header when committing, so a retry can’t add the account twice.')
+      await verifyCommit(secret, body, { credentialId: who.credential_id, operation, now: nowMs })
+      const hash = await sha256(`${operation}|${JSON.stringify(body.exclude || [])}`)
+      const plan = planAccountCreate(body, rows, { newId, now: nowIso, exclude: body.exclude || [], checkTaken: false })
+      const versions = new Map(rows.map((r) => [r.card.id, r.version]))
+      const ideaOps = linkPublications(plan.kept.map((item) => ({ card: item.idea, platform: item.platform })), plan.card.id)
+        .map((card) => ({ op: 'update', card: { ...card, updated: nowIso }, expected_version: versions.get(card.id), fields: plan.kept.filter((item) => item.idea.id === card.id).map((item) => `publications.${item.platform}.account`) }))
+      const result = await db.write('create_account', [{ op: 'account', card: plan.card, fields: Object.keys(body).filter((key) => !['mode', 'preview_token', 'user_approved', 'exclude'].includes(key)) }, ...ideaOps], { key: idemKey, hash })
+      return reply(result.replayed ? 200 : 201, accountCommitReply(result.result, result.replayed, plan))
+    }
+
+    // Editing or archiving an account
+    if (method === 'PATCH' && accountPath) {
+      const found = findAccount(rows, decodeURIComponent(accountPath[1]))
+      if (!found) throw new ApiError(404, 'not_found', 'No account with that id.')
+      const operation = operationOf('PATCH', `accounts/${found.card.id}`, body)
+      const stale = Number.isInteger(body.expected_version) && body.expected_version !== found.version
+      const conflict = () => new ApiError(409, 'version_conflict', `The account is now at version ${found.version} (you sent ${body.expected_version}). Get it again before changing it.`)
+      const hash = await sha256(`${operation}|${JSON.stringify(body.exclude || [])}`)
+      const commitReply = (item, replayed) => reply(200, { mode: 'commit', id: item.id, changed_fields: item.fields || [], updated_at: item.updated_at, version: item.version, ...(replayed && { replayed: true }) })
+      if (mode === 'preview') {
+        if (stale) throw conflict()
+        const plan = planAccountUpdate(body, found, rows, { now: nowIso })
+        if (!plan.changes.length) return reply(200, { mode: 'preview', id: found.card.id, version: found.version, changes: [], message: 'Nothing would change.' })
+        const preview = await signPreview(secret, { credentialId: who.credential_id, operation, version: found.version, changeIds: plan.changeIds, now: nowMs })
+        return reply(200, {
+          mode: 'preview', preview_token: preview.token, expires_at: preview.expiresAt, id: found.card.id, version: found.version, changes: plan.changes,
+          next_step: 'Show the changes to the person. If they approve, send the same request with "mode": "commit", this preview_token and "user_approved": true.',
+        })
+      }
+      await verifyCommit(secret, body, { credentialId: who.credential_id, operation, version: body.expected_version, now: nowMs })
+      if (stale) {
+        if (!idemKey) throw conflict()
+        const replay = await db.write('update_account', [{ op: 'update', card: found.card, expected_version: body.expected_version, fields: [] }], { key: idemKey, hash })
+        return commitReply(replay.result[0], true)
+      }
+      const plan = planAccountUpdate(body, found, rows, { now: nowIso, exclude: body.exclude || [] })
+      if (!plan.changes.length) throw new ApiError(400, 'nothing_to_do', 'Nothing would change.')
+      const result = await db.write('update_account', [{ op: 'update', card: plan.card, expected_version: body.expected_version, fields: plan.changes.map((change) => change.field) }], idemKey ? { key: idemKey, hash } : null)
+      return commitReply(result.result[0], result.replayed)
+    }
+
     // Updating an idea
     const row = findIdea(rows, decodeURIComponent(one[1]))
     if (!row) throw new ApiError(404, 'not_found', 'No idea with that id or reference.')
@@ -343,6 +421,7 @@ export async function handleApi(request, env = {}, deps = {}) {
       return reply(200, {
         mode: 'preview', preview_token: preview.token, expires_at: preview.expiresAt, id: row.card.id, ref: row.ref, version: row.version,
         changes: plan.changes, ...(plan.skipped.length && { skipped: plan.skipped }),
+        ...(accountsNeeded(plan.card, accountsOfRows(rows)).length && { warnings: accountsNeeded(plan.card, accountsOfRows(rows)).map((platform) => ({ code: 'account_needed', platform, message: `${platform} isn't linked to an account and there are several that fit. Send publications[].account_id to pick one.` })) }),
         next_step: 'Show the changes to the person (especially any replaces_creative_content). If they approve, send the same request with "mode": "commit", this preview_token and "user_approved": true; leave out any change with "exclude": ["change_id"].',
       })
     }
@@ -365,5 +444,31 @@ export async function handleApi(request, env = {}, deps = {}) {
   } catch (error) {
     if (error instanceof ApiError) return problem(error.status, error.code, error.message, error.details)
     return problem(500, 'server_error', 'Something went wrong on the server.')
+  }
+}
+
+// The accounts an idea's publications are linked to, for a create preview: [{ platform, account_id, account_handle }].
+function linkedAccountsOf(card, rows) {
+  const accounts = accountsOfRows(rows)
+  return card.platforms.filter((platform) => card.publications?.[platform]?.account).map((platform) => {
+    const account = accounts.find((one) => one.id === card.publications[platform].account)
+    return { platform, account_id: account.id, account_handle: account.handle }
+  })
+}
+
+// How many publications on a platform aren't linked to an account yet.
+function linkCandidates(rows, platform) {
+  return ideasOf(rows).flatMap((row) => row.card.platforms.filter((id) => accountPlatformFor(id) === platform && !row.card.publications?.[id]?.account)).length
+}
+
+// What committing a new account returns. result: the database's list (the account first, then each linked idea).
+function accountCommitReply(result, replayed, plan = null) {
+  const [account, ...ideas] = result
+  return {
+    mode: 'commit',
+    account: { id: account.id, version: account.version, created_at: account.created_at, ...(plan && { platform: plan.card.platform, handle: plan.card.handle, label: accountLabel(plan.card) }) },
+    linked_ideas: ideas.map((item) => ({ id: item.id, ref: item.ref, version: item.version, fields: item.fields || [] })),
+    ...(replayed && { replayed: true }),
+    ...(plan?.kept && plan.links.length > plan.kept.length && { excluded: plan.links.filter((item) => !plan.kept.includes(item)).map((item) => item.change_id) }),
   }
 }

@@ -1,3 +1,4 @@
+import { accountLabel, accountPlatformFor, accountPlatformLabel, accountsForPublication, accountsOf, withAutoAccounts } from '../../shared/accounts.mjs'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { EFFORTS, FOOTAGE, LIMITS, PILLARS, writingLabel } from '../../shared/plannerFields.mjs'
@@ -65,8 +66,9 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onSaveAnalytics, on
   }
   const togglePlatform = (id) => {
     const platforms = PLATFORMS.map((p) => p.id).filter((p) => (p === id ? !draft.platforms.includes(id) : draft.platforms.includes(p)))
-    const next = syncPhase({ ...draft, platforms })
-    if (allowedWithAnalytics(next)) change({ platforms, phase: next.phase })
+    // A platform just added gets your account on its own when there's exactly one that fits (shared/accounts.mjs).
+    const next = syncPhase(withAutoAccounts({ ...draft, platforms }, draft, cards))
+    if (allowedWithAnalytics(next)) change({ platforms, publications: next.publications, phase: next.phase })
   }
   // Publication details per platform, and the phase, follow the rules in shared/publishing.mjs.
   const changePublication = (platform, fields) => { const next = setPublication(draft, platform, fields, today()); if (allowedWithAnalytics(next)) change({ publications: next.publications, phase: next.phase }) }
@@ -274,6 +276,7 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onSaveAnalytics, on
                       {PUBLICATION_STATUSES.map((status) => <option key={status.id} value={status.id}>{status.label}</option>)}
                     </select>
                   </label>
+                  {accountPlatformFor(item.platform) && <AccountChoice item={item} name={name} cards={cards || []} onChange={(account) => changePublication(item.platform, { account })} />}
                   {item.status === 'posted' && (
                     <label>Published on
                       <input type="date" value={item.date} max={today()} onChange={(event) => changePublication(item.platform, { date: event.target.value })} aria-label={`${name} published date`} />
@@ -356,5 +359,32 @@ function Section({ id, title, open, onToggle, summary, children }) {
       </summary>
       <div className="section-body">{children}</div>
     </details>
+  )
+}
+
+// Which account a publication goes out on. One account that fits: it's linked on its own and just shown. Several: pick
+// one (until then it isn't linked). None yet: a link to add one; the idea saves fine without.
+function AccountChoice({ item, name, cards, onChange }) {
+  const network = accountPlatformLabel(accountPlatformFor(item.platform))
+  const options = accountsForPublication(cards, item.platform)
+  const current = accountsOf(cards).find((account) => account.id === item.account)
+  const choices = current && current.archived ? [...options, current] : options
+  if (!choices.length) return <p className="pub-account">No {network} account set up yet. <a href="#analytics/accounts">Add one in Account Analytics</a></p>
+  if (choices.length === 1 && current) return <p className="pub-account">Account <strong>{accountLabel(current)}</strong></p>
+  if (choices.length === 1) {
+    return (
+      <p className="pub-account">Not linked to an account yet.
+        <button type="button" className="link-button strong" onClick={() => onChange(choices[0].id)}>Link to {accountLabel(choices[0])}</button>
+      </p>
+    )
+  }
+  return (
+    <label className="pub-account-pick">Account
+      <select value={current ? current.id : ''} onChange={(event) => onChange(event.target.value)} aria-label={`${name} account`} aria-invalid={!current} aria-describedby={current ? undefined : `${item.platform}-account-hint`}>
+        <option value="" disabled>Choose an account</option>
+        {choices.map((account) => <option key={account.id} value={account.id}>{accountLabel(account)}{account.archived ? ' (archived)' : ''}</option>)}
+      </select>
+      {!current && <span className="field-hint" id={`${item.platform}-account-hint`}>You have more than one {network} account: pick the one this goes out on.</span>}
+    </label>
   )
 }

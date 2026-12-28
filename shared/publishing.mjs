@@ -5,12 +5,13 @@
 // changes back, so re-marking it posted restores it. url: optional link to the post. verified: false for a date that
 // was carried over from the target post date when this was introduced, until you confirm it. Optional, stored only
 // when set: time ("HH:MM", studio time) when it went out that day, for exact post ages; and, for an Instagram Reel,
-// distribution (regular, trial-only or trial-shared).
+// distribution (regular, trial-only or trial-shared); and account, the id of the social media account it goes out on.
 //
 // The idea's Posted phase follows these: it's set when every platform is posted, and cleared when one isn't any more
 // (syncPhase). Picking the Posted phase marks every platform posted, today unless it already has a date (applyPhase).
 // The creative phases (Concept, Script writing, Production, Scheduled) are otherwise yours to set.
 import { PLATFORMS, ids } from './plannerFields.mjs'
+import { accountPlatformFor } from './accounts.mjs'
 
 export const PUBLICATION_STATUSES = [
   { id: 'not-posted', label: 'Not posted' },
@@ -70,8 +71,10 @@ export function cleanPublications(raw, platforms = raw.platforms || []) {
       verified: item.verified !== false || !isDate(item.date),
       ...(isDate(item.date) && isTime(item.time) && { time: item.time }),
       ...(id === DISTRIBUTION_PLATFORM && DISTRIBUTION_IDS.includes(item.distribution) && { distribution: item.distribution }),
+      // The account it goes out on (an account card's id; see shared/accounts.mjs). cleanCards drops one that doesn't exist.
+      ...(accountPlatformFor(id) && typeof item.account === 'string' && item.account.trim() && { account: item.account.trim().slice(0, 64) }),
     }
-    if (clean.status !== 'not-posted' || clean.date || clean.url) out[id] = clean
+    if (clean.status !== 'not-posted' || clean.date || clean.url || clean.account) out[id] = clean
   }
   return out
 }

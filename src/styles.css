@@ -187,6 +187,12 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 /* The link gets its own line under the status, date, time and distribution boxes. */
 .pub-row .pub-url { grid-column: 2 / -1; }
 .pub-row .pub-distribution { grid-column: 2 / span 2; }
+/* The account a publication goes out on: its own line next to the platform name. */
+.pub-account { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; grid-column: 2 / -1; align-self: center; min-height: 44px; margin: 0; font-size: 14px; }
+.pub-account a { color: var(--coral-deep); font-weight: 600; }
+.pub-account .link-button { min-height: 44px; color: var(--coral-deep); font-weight: 600; text-decoration: underline; }
+.pub-row .pub-account-pick { grid-column: 2 / span 2; }
+.pub-account-pick select[aria-invalid="true"] { border-color: var(--coral-deep); }
 .field-hint { color: var(--muted-light); font: 13px var(--font-sans); letter-spacing: 0; text-transform: none; }
 .hours-field { max-width: 320px; }
 .perf-scope { font-weight: 600; }
@@ -199,6 +205,7 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
   .pub-name { grid-column: 1 / -1; }
   .pub-row .pub-url { grid-column: 1 / -1; }
   .pub-row .pub-distribution { grid-column: 1 / -1; }
+  .pub-account, .pub-row .pub-account-pick { grid-column: 1 / -1; }
 }
 @media (max-width: 400px) {
   .pub-row { grid-template-columns: 1fr; }
@@ -812,3 +819,51 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
   .backlog .idea-meta { grid-column: 3; justify-content: flex-end; max-width: 460px; }
 }
 @media (prefers-reduced-motion: reduce) { .backlog .idea-card { transition: none; } }
+
+/* ---- Account Analytics (#analytics/accounts) ---- */
+.back-link { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: 8px; color: var(--charcoal); font-weight: 600; text-decoration: none; }
+.back-link:hover { text-decoration: underline; text-decoration-color: var(--coral); text-underline-offset: 3px; }
+.accounts-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.accounts-head h1 { margin-bottom: 0; }
+.accounts-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; max-width: 640px; margin-top: 32px; min-height: 0; }
+.accounts-empty strong { font-size: 20px; }
+.accounts-empty p { margin: 0; color: var(--muted-light); }
+.accounts-tabs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 32px; }
+.accounts-tabs { display: flex; flex-wrap: wrap; gap: 8px; max-width: 100%; padding: 2px; }
+.account-tab { display: inline-flex; flex: none; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--border-light); border-radius: 999px; background: var(--white); color: var(--charcoal); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.account-tab:hover { border-color: var(--coral); }
+.account-tab.active { border-color: var(--charcoal); box-shadow: inset 0 0 0 1px var(--charcoal), inset 0 -4px 0 var(--coral); }
+.account-tab.archived:not(.active) { color: var(--muted-light); }
+.account-archived-tag { padding: 2px 8px; border-radius: 999px; background: var(--cloud); color: var(--muted-light); font: 600 12px var(--font-mono); text-transform: uppercase; }
+.accounts-tabs-row .link-button { min-height: 44px; color: var(--coral-deep); font-weight: 600; text-decoration: underline; }
+.account-panel { margin-top: 20px; }
+.account-details { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 12px 24px; min-height: 0; text-align: left; }
+.account-title { display: flex; align-items: center; gap: 12px; margin-right: auto; }
+.account-title h2 { margin: 0; font-size: 22px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.account-title p { margin: 2px 0 0; }
+.account-profile { display: inline-flex; align-items: center; min-height: 44px; color: var(--coral-deep); font-weight: 600; }
+.account-actions { display: flex; gap: 8px; }
+.account-details > p { flex-basis: 100%; margin: 0; }
+.account-notice { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 16px; padding: 16px 20px; border: 1px solid var(--border-light); border-left: 4px solid var(--coral); border-radius: var(--radius-card); background: var(--white); }
+.account-notice p { margin: 0; }
+.account-unlinked { margin: 0; padding-left: 20px; }
+.account-unlinked li { padding: 2px 0; }
+.account-unlinked a { color: var(--charcoal); font-weight: 600; text-decoration-color: var(--coral); text-underline-offset: 3px; }
+.account-section-title { margin: 32px 0 0; font-size: 20px; }
+.account-content { margin-top: 12px; }
+.account-content a { color: var(--charcoal); font-weight: 600; text-decoration-color: var(--coral); text-underline-offset: 3px; }
+.account-next { margin-top: 24px; }
+.handle-input { display: flex; align-items: center; border: 1px solid var(--border-light); border-radius: var(--radius-button); background: var(--white); }
+.handle-input:focus-within { border-color: var(--coral); }
+.handle-input > span { padding-left: 12px; color: var(--muted-light); font: 16px var(--font-sans); letter-spacing: 0; text-transform: none; }
+.dialog .handle-input input:not([type="radio"]):not([type="checkbox"]) { border: 0; padding-left: 4px; }
+.dialog .handle-input input:focus { outline: none; }
+.dialog select:disabled { background: var(--cloud); color: var(--muted-light); }
+@media (max-width: 640px) {
+  .account-content thead { display: none; }
+  .account-content, .account-content tbody, .account-content tr, .account-content td { display: block; }
+  .account-content tr { padding: 12px 16px; border-top: 1px solid var(--border-light); }
+  .account-content tbody tr:first-child { border-top: 0; }
+  .account-content td { padding: 2px 0; border: 0; }
+  .account-content td[data-label]:not([data-label="Idea"])::before { content: attr(data-label) ": "; color: var(--muted-light); font: 600 12px var(--font-mono); text-transform: uppercase; }
+}

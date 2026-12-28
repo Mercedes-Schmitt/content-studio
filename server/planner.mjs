@@ -1,6 +1,7 @@
 // The Content Planner's cards. Every save is checked and cleaned here, so a bad request can never store a malformed
 // card. (Where cards are kept is in cardStore.mjs.)
 import { cleanAnalytics } from '../shared/analytics.mjs'
+import { accountPlatformFor, cleanAccount } from '../shared/accounts.mjs'
 import { cleanPublications, syncPhase } from '../shared/publishing.mjs'
 import { CATEGORIES, EFFORTS, FOOTAGE, LIMITS, OLD_STAGE_TO_PHASE, PHASES, PILLARS, PRIORITIES as PRIORITY_LIST, TYPES, ids, platformsFrom } from '../shared/plannerFields.mjs'
 
@@ -80,6 +81,11 @@ export function cleanCards(input) {
     }
     // SEO to-dos carry what the report said about them, and whether they're done.
     if (card.kind === 'series') card.title = title.slice(0, SERIES_NAME_MAX)
+    if (card.kind === 'account') {
+      const account = cleanAccount(raw)
+      if (!account) { seen.delete(id); continue }
+      Object.assign(card, account)
+    }
     if (card.kind === 'seo') {
       Object.assign(card, {
         seoKey: text(raw.seoKey, 400),
@@ -99,6 +105,17 @@ export function cleanCards(input) {
   // An idea can only point at a series that exists. A deleted series leaves its ideas with no series.
   const seriesIds = new Set(cards.filter((card) => card.kind === 'series').map((card) => card.id))
   for (const card of cards) if (card.kind === 'content' && card.seriesId && !seriesIds.has(card.seriesId)) card.seriesId = ''
+  // A publication can only be linked to an account that exists, on the right network (an Instagram account for a Reel).
+  const accountPlatforms = new Map(cards.filter((card) => card.kind === 'account').map((card) => [card.id, card.platform]))
+  for (const card of cards) {
+    if (card.kind !== 'content') continue
+    for (const [platform, record] of Object.entries(card.publications || {})) {
+      if (!record.account || accountPlatforms.get(record.account) === accountPlatformFor(platform)) continue
+      const { account, ...rest } = record // eslint-disable-line no-unused-vars
+      if (rest.status !== 'not-posted' || rest.date || rest.url) card.publications[platform] = rest
+      else delete card.publications[platform]
+    }
+  }
   return cards
 }
 

@@ -266,20 +266,23 @@ begin
   return query select c.id, c.name, c.scope;
 end $$;
 
--- Content ideas and series only (never SEO to-dos or anything else).
+-- STUDIO_API_FUNCTIONS_START (the same in studio-accounts.sql)
+-- Content ideas, series and social media accounts only (never SEO to-dos or anything else).
 create or replace function public.studio_api_read(p_token text)
 returns table (id text, ref text, version integer, created_at timestamptz, updated_at timestamptz, data jsonb)
 language plpgsql volatile security definer set search_path = public as $$
 begin
   perform public.studio_api_check(p_token, false);
   return query select c.id, c.ref, c.version, c.created_at, c.updated_at, c.data from public.studio_cards c
-    where c.data->>'kind' in ('content', 'series') order by c.id limit 5000;
+    where c.data->>'kind' in ('content', 'series', 'account') order by c.id limit 5000;
 end $$;
 
 -- Applies an approved write, all or nothing. p_ops:
 --   { "op": "insert", "card": {...}, "dup_key": "...", "allow_duplicate": false, "fields": [...] }
 --   { "op": "update", "card": {...}, "expected_version": 3, "fields": [...] }
 --   { "op": "series", "card": {...} }   (returns the existing series if the name is already taken)
+--   { "op": "account", "card": {...} }  (a new social media account; refused if its handle is taken on its platform)
+-- "update" works on content ideas and accounts, and never changes a card's kind.
 create or replace function public.studio_api_write(p_token text, p_action text, p_ops jsonb, p_idem_key text default null, p_idem_hash text default null)
 returns jsonb
 language plpgsql volatile security definer set search_path = public as $$
@@ -303,7 +306,7 @@ begin
   perform pg_advisory_xact_lock(hashtext('studio_api_write'));
 
   for op in select value from jsonb_array_elements(p_ops) loop
-    if op->'card'->>'kind' not in ('content', 'series') then raise exception 'not allowed' using errcode = 'P0403'; end if;
+    if op->'card'->>'kind' not in ('content', 'series', 'account') then raise exception 'not allowed' using errcode = 'P0403'; end if;
 
     if op->>'op' = 'series' then
       select x.id into v_existing from public.studio_cards x
@@ -325,12 +328,26 @@ begin
       insert into public.studio_cards (id, data) values (op->'card'->>'id', op->'card')
         returning studio_cards.id, studio_cards.ref, studio_cards.version, studio_cards.created_at, studio_cards.updated_at into r;
 
+    elsif op->>'op' = 'account' then
+      if op->'card'->>'kind' <> 'account' then raise exception 'not allowed' using errcode = 'P0403'; end if;
+      if exists (select 1 from public.studio_cards x where x.data->>'kind' = 'account' and x.data->>'platform' = op->'card'->>'platform'
+                 and lower(x.data->>'handle') = lower(op->'card'->>'handle')) then
+        raise exception 'duplicate_account:%', op->'card'->>'handle' using errcode = 'P0409';
+      end if;
+      insert into public.studio_cards (id, data) values (op->'card'->>'id', op->'card')
+        returning studio_cards.id, studio_cards.ref, studio_cards.version, studio_cards.created_at, studio_cards.updated_at into r;
+
     elsif op->>'op' = 'update' then
+      if op->'card'->>'kind' not in ('content', 'account') then raise exception 'not allowed' using errcode = 'P0403'; end if;
+      if op->'card'->>'kind' = 'account' and exists (select 1 from public.studio_cards x where x.data->>'kind' = 'account' and x.id <> op->'card'->>'id'
+                 and x.data->>'platform' = op->'card'->>'platform' and lower(x.data->>'handle') = lower(op->'card'->>'handle')) then
+        raise exception 'duplicate_account:%', op->'card'->>'handle' using errcode = 'P0409';
+      end if;
       update public.studio_cards x set data = op->'card'
-        where x.id = op->'card'->>'id' and x.data->>'kind' = 'content' and x.version = (op->>'expected_version')::integer
+        where x.id = op->'card'->>'id' and x.data->>'kind' = op->'card'->>'kind' and x.version = (op->>'expected_version')::integer
         returning x.id, x.ref, x.version, x.created_at, x.updated_at into r;
       if not found then
-        if exists (select 1 from public.studio_cards x where x.id = op->'card'->>'id' and x.data->>'kind' = 'content') then
+        if exists (select 1 from public.studio_cards x where x.id = op->'card'->>'id' and x.data->>'kind' = op->'card'->>'kind') then
           raise exception 'stale:%', op->'card'->>'id' using errcode = 'P0409';
         end if;
         raise exception 'missing:%', op->'card'->>'id' using errcode = 'P0404';
@@ -350,6 +367,7 @@ begin
   end if;
   return jsonb_build_object('replayed', false, 'result', v_result);
 end $$;
+-- STUDIO_API_FUNCTIONS_END
 
 revoke all on function public.studio_api_whoami(text, boolean) from public;
 revoke all on function public.studio_api_read(text) from public;

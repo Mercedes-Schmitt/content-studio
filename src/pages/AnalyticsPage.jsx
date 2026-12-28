@@ -1,3 +1,5 @@
+import { AccountsPage } from './AccountsPage.jsx'
+
 // Shortcuts to the tools where the numbers live. Direct connections (Umami's API, Google's) can replace these later.
 const TOOLS = [
   {
@@ -14,13 +16,22 @@ const TOOLS = [
   },
 ]
 
-export function AnalyticsPage() {
+export function AnalyticsPage({ route = '' }) {
+  // Analytics › Account Analytics lives at #analytics/accounts (and #analytics/accounts/<account id>).
+  if (route === 'accounts' || route.startsWith('accounts/')) return <AccountsPage route={route} />
   return (
     <section>
       <p className="kicker">Every channel</p>
       <h1>Analytics</h1>
-      <p className="lede">Where to look at your numbers. Each tile opens the tool in a new tab.</p>
+      <p className="lede">Where to look at your numbers. Account Analytics is here in the studio; the other tiles open the tool in a new tab.</p>
       <ul className="tool-cards">
+        <li>
+          <a className="card tool-card" href="#analytics/accounts">
+            <strong>Account Analytics<span aria-hidden="true" className="tool-arrow"> →</span></strong>
+            <span className="tool-blurb">Your Instagram, TikTok and YouTube accounts, one tab each: followers, views and reach for the account as a whole, and the content published on it.</span>
+            <span className="tool-use">Add your accounts and see how each one is growing.</span>
+          </a>
+        </li>
         {TOOLS.map((tool) => (
           <li key={tool.name}>
             <a className="card tool-card" href={tool.href} target="_blank" rel="noopener noreferrer">
