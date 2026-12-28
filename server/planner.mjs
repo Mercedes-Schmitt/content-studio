@@ -2,6 +2,7 @@
 // card. (Where cards are kept is in cardStore.mjs.)
 import { cleanAnalytics } from '../shared/analytics.mjs'
 import { accountPlatformFor, cleanAccount } from '../shared/accounts.mjs'
+import { cleanAccountSnapshots } from '../shared/accountAnalytics.mjs'
 import { cleanPublications, syncPhase } from '../shared/publishing.mjs'
 import { CATEGORIES, EFFORTS, FOOTAGE, LIMITS, OLD_STAGE_TO_PHASE, PHASES, PILLARS, PRIORITIES as PRIORITY_LIST, TYPES, ids, platformsFrom } from '../shared/plannerFields.mjs'
 
@@ -84,7 +85,7 @@ export function cleanCards(input) {
     if (card.kind === 'account') {
       const account = cleanAccount(raw)
       if (!account) { seen.delete(id); continue }
-      Object.assign(card, account)
+      Object.assign(card, account, { snapshots: cleanAccountSnapshots(raw.snapshots, account.platform) })
     }
     if (card.kind === 'seo') {
       Object.assign(card, {

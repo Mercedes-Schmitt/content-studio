@@ -29,6 +29,8 @@ export function accountOut(row, rows, { withPublications = false } = {}) {
     status: account.archived ? 'archived' : 'active',
     archived_at: account.archived ? account.archivedAt || null : null,
     linked_publications: linked.length,
+    snapshot_count: (account.snapshots || []).length,
+    last_captured_at: account.snapshots?.length ? account.snapshots[account.snapshots.length - 1].capturedAt : null,
     version: row.version,
     created_at: row.createdAt,
     updated_at: row.updatedAt,

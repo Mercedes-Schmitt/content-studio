@@ -869,6 +869,35 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
   .account-content, .account-content tbody, .account-content tr, .account-content td { display: block; }
   .account-content tr { padding: 12px 16px; border-top: 1px solid var(--border-light); }
   .account-content tbody tr:first-child { border-top: 0; }
-  .account-content td { padding: 2px 0; border: 0; }
-  .account-content td[data-label]:not([data-label="Idea"])::before { content: attr(data-label) ": "; color: var(--muted-light); font: 600 12px var(--font-mono); text-transform: uppercase; }
+  .account-content td { padding: 2px 0; border: 0; overflow-wrap: anywhere; }
+  .account-content td[data-label="Open"] { padding-top: 8px; }
+  .account-content td[data-label]:not([data-label="Idea"]):not([data-label="Open"])::before { content: attr(data-label) ": "; color: var(--muted-light); font: 600 12px var(--font-mono); text-transform: uppercase; }
 }
+.account-open { text-align: right; white-space: nowrap; }
+.account-open .button { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+.account-content a.button { color: var(--charcoal); }
+.account-snapshots { margin-top: 8px; }
+.account-snapshots-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.account-latest { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+.account-latest > div { display: flex; flex-direction: column; gap: 2px; min-width: 200px; padding: 14px 18px; border: 1px solid var(--border-light); border-radius: var(--radius-card); background: var(--white); }
+.account-latest strong { font-size: 24px; letter-spacing: -0.01em; }
+.account-latest-label { color: var(--muted-light); font: 600 12px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.account-snapshot-list { display: flex; flex-direction: column; gap: 12px; margin: 16px 0 0; padding: 0; list-style: none; }
+.account-snapshot { gap: 12px; min-height: 0; font-size: 16px; }
+.account-snapshot-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.account-snapshot-metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 0; }
+.account-snapshot-metrics div { padding: 10px 12px; border-radius: 10px; background: var(--cloud); }
+.account-snapshot-metrics dt { color: var(--muted-light); font-size: 13px; }
+.account-snapshot-metrics dd { margin: 2px 0 0; font-size: 18px; font-weight: 600; }
+.account-snapshot-notes { margin: 0; white-space: pre-wrap; }
+.account-snapshot .account-actions { flex-wrap: wrap; align-items: center; }
+.snapshot-dialog { width: min(720px, 100%); }
+.snapshot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; align-items: end; }
+.snapshot-period-hint { align-self: center; margin: 0; }
+.snapshot-metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin: 0; padding: 0; border: 0; }
+.snapshot-metrics legend { margin-bottom: 8px; color: var(--muted-light); font: 600 12px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.dialog .drafts-error p { margin: 0; }
+@media (max-width: 640px) {
+  .account-open { text-align: left; }
+}
+.account-content td[data-label="Idea"] { white-space: normal; }

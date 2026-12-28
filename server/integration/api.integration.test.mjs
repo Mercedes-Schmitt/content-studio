@@ -1288,3 +1288,67 @@ test('accounts on the website: duplicate handles and platform changes are refuse
   assert.match(moved.body.error, /platform can’t be changed/)
   assert.equal((await site('/api/planner', { method: 'PUT', body: { save: [{ ...ig, id: 'acc-3', platform: 'tiktok' }], remove: [] } })).status, 200)
 })
+
+test('account snapshots through the API: record with approval, platform metrics only, history kept, correct without duplicating, filter by date', async () => {
+  const { call, approve, site, tick, tokens } = await setup()
+  const ig = (await approve('/api/v1/accounts', 'POST', { platform: 'instagram', handle: 'me' })).commit.body.account.id
+  const yt = (await approve('/api/v1/accounts', 'POST', { platform: 'youtube', handle: 'me' })).commit.body.account.id
+  const base = `/api/v1/accounts/${ig}/snapshots`
+
+  let read = await call(base)
+  conforms('/api/v1/accounts/{id}/snapshots', 'get', 200, read.body)
+  assert.equal(read.body.snapshots.length, 0)
+  assert.ok(read.body.available_metrics.some((m) => m.name === 'followers' && m.point_in_time))
+
+  // A follower total on its own (no period), then a weekly snapshot.
+  const first = await approve(base, 'POST', { captured_at: '2026-12-13T09:00', metrics: { followers: 1000 } })
+  assert.equal(first.commit.status, 201)
+  conforms('/api/v1/accounts/{id}/snapshots', 'post', 200, first.preview.body)
+  conforms('/api/v1/accounts/{id}/snapshots', 'post', 201, first.commit.body)
+  const week = { captured_at: '2026-12-20T09:30', period_start: '2026-12-14', period_end: '2026-12-20', source: 'screenshot', metrics: { followers: 1080, followers_gained: 95, followers_lost: 15, views: 20400, accounts_reached: 9100, saves: null } }
+  const idem = crypto.randomUUID()
+  const preview = await call(base, { method: 'POST', body: { ...week, mode: 'preview' } })
+  assert.deepEqual([preview.body.proposed.period_days, preview.body.proposed.metrics.saves, preview.body.proposed.metrics.likes], [7, null, null]) // blank, never 0
+  const commit = await call(base, { method: 'POST', headers: { 'Idempotency-Key': idem }, body: { ...week, mode: 'commit', preview_token: preview.body.preview_token, user_approved: true } })
+  assert.equal(commit.status, 201)
+  const retry = await call(base, { method: 'POST', headers: { 'Idempotency-Key': idem }, body: { ...week, mode: 'commit', preview_token: preview.body.preview_token, user_approved: true } })
+  assert.deepEqual([retry.status, retry.body.replayed, retry.body.snapshot.id], [200, true, commit.body.snapshot.id])
+
+  // Refused: a metric Instagram doesn't have, a period number without a period, the future, the same moment twice.
+  const badMetric = await call(`/api/v1/accounts/${yt}/snapshots`, { method: 'POST', body: { captured_at: '2026-12-20T09:00', period_start: '2026-12-14', period_end: '2026-12-20', metrics: { profile_visits: 3 }, mode: 'preview' } })
+  assert.equal(badMetric.body.error.details[0].code, 'not_available')
+  const noPeriod = await call(base, { method: 'POST', body: { captured_at: '2026-12-19T09:00', metrics: { views: 5 }, mode: 'preview' } })
+  assert.equal(noPeriod.body.error.details[0].code, 'period_required')
+  const future = await call(base, { method: 'POST', body: { captured_at: '2027-01-05T09:00', metrics: { followers: 5 }, mode: 'preview' } })
+  assert.equal(future.body.error.details[0].code, 'future_date')
+  const twice = await call(base, { method: 'POST', body: { captured_at: '2026-12-20T09:30', metrics: { followers: 1 }, mode: 'preview' } })
+  assert.deepEqual([twice.status, twice.body.error.code], [409, 'duplicate_snapshot'])
+  // Nothing is recorded without approval.
+  const sneaky = await call(base, { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: { captured_at: '2026-12-18T09:00', metrics: { followers: 1 }, mode: 'commit', user_approved: true } })
+  assert.equal(sneaky.status, 400)
+  assert.equal((await call(base, { method: 'POST', token: tokens.read, body: { captured_at: '2026-12-18T09:00', metrics: { followers: 1 }, mode: 'preview' } })).status, 403)
+
+  read = await call(base)
+  assert.deepEqual(read.body.snapshots.map((s) => s.captured_at), ['2026-12-20T09:30', '2026-12-13T09:00']) // latest first, both kept
+  assert.equal((await call(`/api/v1/accounts/${ig}`)).body.snapshot_count, 2)
+
+  // A correction changes the same snapshot (no duplicate); null clears a metric.
+  const id = commit.body.snapshot.id
+  tick(60_000)
+  const fix = await approve(`${base}/${id}`, 'PATCH', { metrics: { views: 21400, accounts_reached: null } })
+  conforms('/api/v1/accounts/{id}/snapshots/{snapshot_id}', 'patch', 200, fix.preview.body)
+  conforms('/api/v1/accounts/{id}/snapshots/{snapshot_id}', 'patch', 200, fix.commit.body)
+  assert.deepEqual(fix.preview.body.changes.map((c) => c.field), ['metrics.views', 'metrics.accounts_reached'])
+  read = await call(base)
+  assert.equal(read.body.snapshots.length, 2)
+  assert.deepEqual([read.body.snapshots[0].id, read.body.snapshots[0].metrics.views, read.body.snapshots[0].metrics.accounts_reached, read.body.snapshots[0].metrics.followers], [id, 21400, null, 1080])
+
+  // Separate histories per account; date filters.
+  assert.equal((await call(`/api/v1/accounts/${yt}/snapshots`)).body.snapshots.length, 0)
+  assert.deepEqual((await call(`${base}?captured_from=2026-12-14`)).body.snapshots.map((s) => s.id), [id])
+  assert.equal((await call(`${base}?captured_from=soon`)).status, 400)
+
+  // The website sees the same snapshots on the account.
+  const card = (await site('/api/planner')).body.cards.find((item) => item.id === ig)
+  assert.deepEqual(card.snapshots.map((s) => s.metrics.followers), [1000, 1080])
+})

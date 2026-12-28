@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { ARTICLE_STATUSES } from '../server/api/articles.mjs'
 import { ACCOUNT_STATUSES } from '../server/api/accounts.mjs'
 import { ACCOUNT_PLATFORMS, DISPLAY_NAME_MAX, HANDLE_MAX, PROFILE_URL_MAX } from '../shared/accounts.mjs'
+import { ACCOUNT_METRICS, ACCOUNT_NOTES_MAX, ACCOUNT_SOURCES } from '../shared/accountAnalytics.mjs'
 import { IDEA_FIELDS, GROUPS, PROTECTED_FIELDS, SUMMARY_FIELDS } from '../server/api/fields.mjs'
 import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, REEL_DISTRIBUTIONS, URL_MAX } from '../shared/publishing.mjs'
 import { PLATFORMS } from '../shared/plannerFields.mjs'
@@ -181,6 +182,18 @@ const CONTROL = {
 }
 const idempotencyHeader = (required) => ({ name: 'Idempotency-Key', in: 'header', required: false, description: required ? 'Required when committing. Retrying with the same key and body returns the first result instead of creating again; the same key with a different body is a 409.' : 'Optional when committing: a retry with the same key returns the first result.', schema: { type: 'string', maxLength: 200 } })
 const ACCOUNT_PLATFORM_IDS_LIST = ACCOUNT_PLATFORMS.map((item) => item.id)
+const platformsOfMetric = (metric) => Object.entries(metric.platforms).map(([id, how]) => (how === 'yes' ? id : `${id} (if shown)`)).join(', ')
+const ACCOUNT_SNAPSHOT_INPUT = {
+  captured_at: { type: 'string', description: 'When the numbers were read (for a screenshot, when it was taken): studio time like 2026-12-28T09:30, or a timestamp with Z or an offset. Not in the future.' },
+  period_start: { type: ['string', 'null'], format: 'date', description: 'First day of the reporting period, e.g. the app’s “Last 7 days”. Needed (with period_end) for any metric other than followers.' },
+  period_end: { type: ['string', 'null'], format: 'date', description: 'Last day of the period; not after the capture date.' },
+  source: { type: 'string', enum: ACCOUNT_SOURCES.map((item) => item.id) },
+  metrics: {
+    type: 'object', additionalProperties: false, description: 'Only metrics the account’s platform has (see available_metrics). Leave out or send null for not recorded; never send 0 for unknown.',
+    properties: Object.fromEntries(ACCOUNT_METRICS.map((metric) => [metric.api, { type: [metric.unit === 'count' ? 'integer' : 'number', 'null'], minimum: 0, description: `${metric.label}${metric.pointInTime ? ' (total as of captured_at)' : ''}${metric.unit === 'seconds' ? ', in seconds' : ''}. Platforms: ${platformsOfMetric(metric)}.` }])),
+  },
+  notes: { type: ['string', 'null'], maxLength: ACCOUNT_NOTES_MAX },
+}
 const errors = (...codes) => Object.fromEntries(codes.map((code) => [code, { $ref: `#/components/responses/E${code}` }]))
 
 const LIST_PARAM_DOCS = {
@@ -247,6 +260,7 @@ export function buildSpec() {
         'An idea can be for any number of platforms (platforms: a list of ids, e.g. ["tiktok", "blog"]); it is still one idea with one phase, post date, caption, script and shot list. The older single "platform" field is still accepted on writes (deprecated) and never removes a platform.',
         'Each platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.',
         'Performance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea\'s other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Several snapshots across ideas can be recorded together with POST /api/v1/analytics/snapshots (one preview and approval, all or nothing). Deleting a snapshot is done on the website.',
+        'Account analytics (GET/POST /api/v1/accounts/{id}/snapshots, PATCH .../snapshots/{snapshot_id}): snapshots of a whole account (total followers as of the capture time; followers gained and lost, views, reach and engagement for a reporting period), kept as history separately from each post’s analytics. Metrics differ by platform. Account numbers are never the sum of posts’ numbers.',
         'Social media accounts (GET/POST /api/v1/accounts, GET/PATCH /api/v1/accounts/{id}): each publication on Instagram, TikTok or YouTube can be linked to the account it goes out on (publications[].account_id), by the account’s permanent id. When exactly one active account fits a platform, a newly added platform is linked to it on its own; with several, pick one. Existing publications are never linked without approval. Accounts are archived, never deleted.',
         'Blog articles (the stories themselves, in the site repo) are listed read-only by GET /api/v1/blog-articles: status (draft, scheduled, published), dates, what blocks a draft, and the linked idea. Publishing or scheduling an article is done on the website.',
         'Blog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata).',
@@ -420,6 +434,35 @@ export function buildSpec() {
           responses: { 200: json({ oneOf: [ref('AccountUpdatePreview'), ref('AccountUpdateCommit')] }), ...errors(400, 401, 403, 404, 409, 413, 429, 500, 503) },
         },
       },
+      '/api/v1/accounts/{id}/snapshots': {
+        parameters: [{ name: 'id', in: 'path', required: true, description: 'The account id.', schema: { type: 'string' } }],
+        get: {
+          operationId: 'getAccountAnalytics', summary: 'An account’s analytics snapshots (followers, views, reach...), latest capture first, and which metrics its platform has.',
+          parameters: [
+            { name: 'captured_from', in: 'query', required: false, description: 'Only snapshots captured on or after this date.', schema: { type: 'string', format: 'date' } },
+            { name: 'captured_to', in: 'query', required: false, description: 'Only snapshots captured on or before this date.', schema: { type: 'string', format: 'date' } },
+          ],
+          responses: { 200: json(ref('AccountAnalytics')), ...errors(400, 401, 404, 429, 500, 503) },
+        },
+        post: {
+          operationId: 'recordAccountSnapshot', summary: 'Record an account analytics snapshot. Preview first, then commit. Never replaces another snapshot.',
+          parameters: [idempotencyHeader(true)],
+          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, required: ['captured_at'], properties: { ...ACCOUNT_SNAPSHOT_INPUT, ...CONTROL } } } } },
+          responses: { 200: json({ oneOf: [ref('AccountSnapshotPreview'), ref('AccountSnapshotCommit')] }), 201: json(ref('AccountSnapshotCommit')), ...errors(400, 401, 403, 404, 409, 413, 429, 500, 503) },
+        },
+      },
+      '/api/v1/accounts/{id}/snapshots/{snapshot_id}': {
+        parameters: [
+          { name: 'id', in: 'path', required: true, description: 'The account id.', schema: { type: 'string' } },
+          { name: 'snapshot_id', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        patch: {
+          operationId: 'correctAccountSnapshot', summary: 'Correct an account snapshot (it keeps its id, so nothing is duplicated). Only what is sent changes; a metric set to null is cleared. Preview first, then commit.',
+          parameters: [idempotencyHeader(false)],
+          requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', additionalProperties: false, properties: { ...ACCOUNT_SNAPSHOT_INPUT, ...CONTROL } } } } },
+          responses: { 200: json({ oneOf: [ref('AccountSnapshotPreview'), ref('AccountSnapshotCommit')] }), ...errors(400, 401, 403, 404, 409, 413, 429, 500, 503) },
+        },
+      },
       '/api/v1/blog-articles': {
         get: {
           operationId: 'listBlogArticles', summary: 'Blog articles in the site repo: drafts, scheduled and published stories with their dates, what still blocks a draft, and the linked idea. Read-only.',
@@ -591,7 +634,7 @@ export function buildSpec() {
         LinkedAccount: { type: 'object', additionalProperties: false, required: ['platform', 'account_id', 'account_handle'], properties: { platform: { type: 'string', enum: PLATFORM_IDS }, account_id: { type: 'string' }, account_handle: { type: 'string' } } },
         Account: {
           type: 'object', additionalProperties: false,
-          required: ['id', 'platform', 'handle', 'display_name', 'profile_url', 'status', 'archived_at', 'linked_publications', 'version', 'created_at', 'updated_at'],
+          required: ['id', 'platform', 'handle', 'display_name', 'profile_url', 'status', 'archived_at', 'linked_publications', 'snapshot_count', 'last_captured_at', 'version', 'created_at', 'updated_at'],
           properties: {
             id: { type: 'string', description: 'Permanent: publications point to this, so a handle change keeps them linked.' },
             platform: { type: 'string', enum: ACCOUNT_PLATFORM_IDS_LIST, description: 'instagram (covers ig-reel and ig-post), tiktok, or youtube (covers yt-short and yt-long).' },
@@ -601,11 +644,45 @@ export function buildSpec() {
             status: { type: 'string', enum: ACCOUNT_STATUSES, description: 'archived: history kept, but it can’t be picked for new publications.' },
             archived_at: { type: ['string', 'null'] },
             linked_publications: { type: 'integer', description: 'How many publications are linked to it.' },
+            snapshot_count: { type: 'integer', description: 'How many account analytics snapshots it has (GET /api/v1/accounts/{id}/snapshots).' },
+            last_captured_at: { type: ['string', 'null'], description: 'When its latest snapshot was captured (studio time).' },
             version: { type: 'integer' }, created_at: { type: 'string', format: 'date-time' }, updated_at: { type: 'string', format: 'date-time' },
             publications: { type: 'array', description: 'GET /api/v1/accounts/{id} only: each publication linked to it.', items: { type: 'object', additionalProperties: false, required: ['idea_id', 'ref', 'title', 'platform', 'status', 'published_date'], properties: {
               idea_id: { type: 'string' }, ref: { type: ['string', 'null'] }, title: { type: 'string' }, platform: { type: 'string', enum: PLATFORM_IDS }, status: { type: 'string', enum: PUBLICATION_STATUS_IDS }, published_date: { type: ['string', 'null'], format: 'date' },
             } } },
           },
+        },
+        AccountSnapshot: {
+          type: 'object', additionalProperties: false, required: ['id', 'captured_at', 'period_start', 'period_end', 'period_days', 'source', 'metrics', 'notes', 'created_at', 'updated_at'],
+          properties: {
+            id: { type: ['string', 'null'] },
+            captured_at: { type: 'string', description: 'When the numbers were read (studio time, YYYY-MM-DDTHH:MM).' },
+            period_start: { type: ['string', 'null'], format: 'date', description: 'First day of the reporting period (included).' },
+            period_end: { type: ['string', 'null'], format: 'date', description: 'Last day of the reporting period (included).' },
+            period_days: { type: ['integer', 'null'] },
+            source: { type: 'string', enum: ACCOUNT_SOURCES.map((item) => item.id) },
+            metrics: { type: 'object', description: 'Every metric the account’s platform has; null = not recorded (never zero). followers is the total as of captured_at; the others cover the period.', additionalProperties: { type: ['number', 'null'] } },
+            notes: { type: ['string', 'null'] }, created_at: { type: ['string', 'null'] }, updated_at: { type: ['string', 'null'] },
+          },
+        },
+        AccountAnalytics: {
+          type: 'object', additionalProperties: false, required: ['account_id', 'platform', 'handle', 'version', 'timezone', 'available_metrics', 'snapshot_count', 'snapshots'],
+          properties: {
+            account_id: { type: 'string' }, platform: { type: 'string' }, handle: { type: 'string' }, version: { type: 'integer' }, timezone: { type: 'string' },
+            available_metrics: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'label', 'unit', 'point_in_time', 'availability'], properties: {
+              name: { type: 'string' }, label: { type: 'string' }, unit: { type: 'string', enum: ['count', 'seconds'] }, point_in_time: { type: 'boolean' }, availability: { type: 'string', enum: ['always', 'sometimes'], description: 'sometimes: the app only shows it for some accounts or periods.' },
+            } } },
+            snapshot_count: { type: 'integer', description: 'All snapshots, before any captured_from/captured_to filter.' },
+            snapshots: { type: 'array', description: 'Latest capture first. Each is a separate reading: compare them, never add them up (periods may overlap).', items: ref('AccountSnapshot') },
+          },
+        },
+        AccountSnapshotPreview: {
+          type: 'object', additionalProperties: false, required: ['mode', 'account_id'],
+          properties: { mode: { const: 'preview' }, preview_token: { type: 'string' }, expires_at: { type: 'string', format: 'date-time' }, account_id: { type: 'string' }, snapshot_id: { type: 'string' }, proposed: ref('AccountSnapshot'), existing_snapshots: { type: 'integer' }, changes: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['field', 'current', 'proposed'], properties: { field: { type: 'string' }, current: {}, proposed: {} } } }, message: { type: 'string' }, next_step: { type: 'string' } },
+        },
+        AccountSnapshotCommit: {
+          type: 'object', additionalProperties: false, required: ['mode', 'account_id', 'version', 'snapshot'],
+          properties: { mode: { const: 'commit' }, account_id: { type: 'string' }, version: { type: 'integer' }, snapshot: ref('AccountSnapshot'), changed_fields: { type: 'array', items: { type: 'string' } }, unchanged: { type: 'boolean' }, replayed: { type: 'boolean' } },
         },
         AccountList: { type: 'object', additionalProperties: false, required: ['items'], properties: { items: { type: 'array', items: ref('Account') } } },
         AccountCreatePreview: {

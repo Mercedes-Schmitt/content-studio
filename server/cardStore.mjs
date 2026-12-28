@@ -6,6 +6,7 @@
 // loaded it (in ChatGPT, or another tab) is refused instead of overwritten. Until that migration has been run, the
 // store falls back to the original way (read the table, save the whole list), so nothing breaks in the meantime.
 import { accountProblem } from '../shared/accounts.mjs'
+import { accountSnapshotSaveProblem } from '../shared/accountAnalytics.mjs'
 import { cleanCards } from './planner.mjs'
 import { analyticsSaveProblem } from '../shared/analytics.mjs'
 
@@ -104,6 +105,8 @@ export function supabaseStore({ url, anon, token }, fetchImpl = fetch) {
       if (problem) throw new AccountConflict(problem)
       const was = cards.find((item) => item.id === card.id)
       if (was && was.platform !== card.platform) throw new AccountConflict('An account’s platform can’t be changed. Add a new account instead.')
+      const snapshotProblem = accountSnapshotSaveProblem(was, card, now)
+      if (snapshotProblem) throw new AccountConflict(snapshotProblem)
     }
     if (tooMany(cards.length, cards.length - next.length)) throw new TooManyDeletes('That save would delete most of the planner, so it was refused.')
     if (legacy) return writeAll(next)

@@ -26,6 +26,9 @@ create and develop them. Content Studio stays the single source of truth: the AP
 | POST | `/accounts` | Add an account (preview, then commit); the first on a platform can take over its existing publications |
 | GET | `/accounts/{id}` | One account, with every publication linked to it |
 | PATCH | `/accounts/{id}` | Edit the handle, display name or profile link, or archive/restore (preview, then commit) |
+| GET | `/accounts/{id}/snapshots` | An account's analytics snapshots (latest first) and which metrics its platform has |
+| POST | `/accounts/{id}/snapshots` | Record an account snapshot (preview, then commit) |
+| PATCH | `/accounts/{id}/snapshots/{snapshot_id}` | Correct an account snapshot (preview, then commit) |
 | GET | `/blog-articles` | Blog stories (draft, scheduled, published) with dates, what blocks a draft and the linked idea |
 | POST | `/series` | Create a series, or get the existing one with that name (preview, then commit) |
 
@@ -149,6 +152,13 @@ Content-Type: application/json
   link). Handles are unique per platform, ignoring case (409 `duplicate_account`). Links use the account id, so a
   handle change keeps them. Archived accounts keep their history but can't be picked. Filter ideas with
   `GET /content-ideas?account_id=...`. Needs `supabase/studio-accounts.sql` run once.
+- Account analytics (Dec 28): `POST /accounts/{id}/snapshots` with `captured_at` (when the numbers were read),
+  `period_start`/`period_end` (the reporting period, e.g. the app's last 7 days; needed for anything but `followers`),
+  `source` and `metrics`. `followers` is the total as of the capture time; the others (`followers_gained`,
+  `followers_lost`, `views`, `accounts_reached`, `profile_visits`, `likes`, `comments`, `shares`, `saves`,
+  `watch_time_seconds`, `returning_viewers`, `external_link_clicks`) cover the period. Each platform has its own set
+  (`available_metrics` in the GET). Unknown stays null, never 0. Snapshots are kept as history; a correction (PATCH)
+  keeps the same id. Same capture time twice is 409 `duplicate_snapshot`. Never add snapshots up: periods can overlap.
 - Blog articles (Dec 28): `GET /blog-articles` lists every story in the site repo, unpublished first, with `status`
   (`draft`, `scheduled`, `published`), `date`, `publish_at` (scheduled time, studio time), `needs_fact_check`, `ready`,
   `blocking` (what still stops a draft), `url` once live, and `linked_idea`. Filter with `?status=draft,scheduled`.

@@ -9,6 +9,7 @@ import { ApiError, IDEA_FIELDS, detail, dupKey, metadataValues, summary } from '
 import { accountsNeeded, accountsOfRows, findIdea, ideasOf, listIdeas, parseListQuery, planCreate, planSeries, planUpdate, seriesOfRows, toRows } from './ideas.mjs'
 import { accountOut, findAccount, listAccounts, parseAccountQuery, planAccountCreate, planAccountUpdate } from './accounts.mjs'
 import { accountLabel, accountPlatformFor, linkPublications } from '../../shared/accounts.mjs'
+import { accountAnalyticsOut, accountSnapshotOut, parseAccountSnapshotQuery, planAccountSnapshotCreate, planAccountSnapshotUpdate } from './accountSnapshots.mjs'
 import { modeOf, operationOf, sha256, signPreview, verifyCommit } from './preview.mjs'
 import { backlogSignature, planRerank } from './backlog.mjs'
 import { findSnapshot, parseAnalyticsQuery, planAnalyticsBatch, planAnalyticsCreate, planAnalyticsUpdate, platformAnalyticsOut, snapshotOut } from './analytics.mjs'
@@ -151,6 +152,16 @@ export async function handleApi(request, env = {}, deps = {}) {
       return reply(200, accountOut(found, rows, { withPublications: true }))
     }
 
+    // An account's analytics snapshots: GET /api/v1/accounts/{id}/snapshots (POST adds one, PATCH .../{snapshot_id} corrects).
+    const accountSnapshots = path.match(/^\/api\/v1\/accounts\/([^/]+)\/snapshots(?:\/([^/]+))?$/)
+    if (method === 'GET' && accountSnapshots && !accountSnapshots[2]) {
+      const query = parseAccountSnapshotQuery(url.searchParams)
+      const rows = await db.read()
+      const found = findAccount(rows, decodeURIComponent(accountSnapshots[1]))
+      if (!found) throw new ApiError(404, 'not_found', 'No account with that id.')
+      return reply(200, accountAnalyticsOut(found, query, timeZone))
+    }
+
     // Blog articles in the site repo (read-only): GET /api/v1/blog-articles. The credential is checked first.
     if (method === 'GET' && path === '/api/v1/blog-articles') {
       const query = parseArticleQuery(url.searchParams)
@@ -168,8 +179,9 @@ export async function handleApi(request, env = {}, deps = {}) {
     const rerankPath = path === '/api/v1/backlog/rank'
     const writes = (method === 'POST' && (path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/accounts' || batch || rerankPath)) || (method === 'PATCH' && (one || accountPath))
       || (analytics && ((method === 'POST' && !analytics[2]) || (method === 'PATCH' && analytics[2])))
+      || (accountSnapshots && ((method === 'POST' && !accountSnapshots[2]) || (method === 'PATCH' && accountSnapshots[2])))
     if (!writes) {
-      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || path === '/api/v1/blog-articles' || path === '/api/v1/accounts' || accountPath || one || analytics || batch || rerankPath
+      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || path === '/api/v1/blog-articles' || path === '/api/v1/accounts' || accountPath || accountSnapshots || one || analytics || batch || rerankPath
       throw new ApiError(known ? 405 : 404, known ? 'method_not_allowed' : 'not_found', known ? 'That method isn’t supported here.' : 'Unknown endpoint.')
     }
     const secret = env.STUDIO_API_PREVIEW_SECRET
@@ -347,6 +359,52 @@ export async function handleApi(request, env = {}, deps = {}) {
       const result = await db.write('correct_analytics', [{ op: 'update', card: plan.card, expected_version: row.version, fields: [`analytics.${plan.platform}`] }], idemKey ? { key: idemKey, hash: await sha256(operation) } : null)
       const item = result.result[0]
       return reply(200, { mode: 'commit', id: item.id, ref: item.ref, version: item.version, snapshot: snapshotOut(plan.card, plan.platform, plan.snapshot), changed_fields: plan.changes.map((change) => change.field), ...(result.replayed && { replayed: true }) })
+    }
+
+    // Account snapshots: a new one, or a correction. Checked against the account as it is when committed.
+    if (accountSnapshots) {
+      const found = findAccount(rows, decodeURIComponent(accountSnapshots[1]))
+      if (!found) throw new ApiError(404, 'not_found', 'No account with that id.')
+      const opts = { now: nowMs, timeZone }
+      if (method === 'POST') {
+        const operation = operationOf('POST', `accounts/${found.card.id}/snapshots`, body)
+        if (mode === 'preview') {
+          const plan = planAccountSnapshotCreate(body, found, { ...opts, snapshotId: 'preview' })
+          const preview = await signPreview(secret, { credentialId: who.credential_id, operation, now: nowMs })
+          return reply(200, {
+            mode: 'preview', preview_token: preview.token, expires_at: preview.expiresAt, account_id: found.card.id,
+            proposed: { ...accountSnapshotOut(plan.card, plan.snapshot), id: null, created_at: null, updated_at: null },
+            existing_snapshots: (found.card.snapshots || []).length,
+            next_step: 'Show this to the person. If they approve, send the same request with "mode": "commit", this preview_token, "user_approved": true and an Idempotency-Key header.',
+          })
+        }
+        if (!idemKey) throw new ApiError(400, 'idempotency_key_required', 'Send an Idempotency-Key header when committing a snapshot, so a retry can’t record it twice.')
+        await verifyCommit(secret, body, { credentialId: who.credential_id, operation, now: nowMs })
+        // The snapshot's id comes from the Idempotency-Key, so a retry finds the snapshot it already made.
+        const snapshotId = `asnap_${(await sha256(`${who.credential_id}|${idemKey}`)).slice(0, 22)}`
+        const done = (found.card.snapshots || []).find((item) => item.id === snapshotId)
+        if (done) return reply(200, { mode: 'commit', account_id: found.card.id, version: found.version, snapshot: accountSnapshotOut(found.card, done), replayed: true })
+        const plan = planAccountSnapshotCreate(body, found, { ...opts, snapshotId })
+        const result = await db.write('record_account_snapshot', [{ op: 'update', card: plan.card, expected_version: found.version, fields: ['snapshots'] }], { key: idemKey, hash: await sha256(operation) })
+        return reply(result.replayed ? 200 : 201, { mode: 'commit', account_id: found.card.id, version: result.result[0].version, snapshot: accountSnapshotOut(plan.card, plan.snapshot), ...(result.replayed && { replayed: true }) })
+      }
+      const snapshotId = decodeURIComponent(accountSnapshots[2])
+      const operation = operationOf('PATCH', `accounts/${found.card.id}/snapshots/${snapshotId}`, body)
+      if (mode === 'preview') {
+        const plan = planAccountSnapshotUpdate(body, found, snapshotId, opts)
+        if (!plan.changes.length) return reply(200, { mode: 'preview', account_id: found.card.id, snapshot_id: snapshotId, changes: [], message: 'Nothing would change.' })
+        const preview = await signPreview(secret, { credentialId: who.credential_id, operation, now: nowMs })
+        return reply(200, {
+          mode: 'preview', preview_token: preview.token, expires_at: preview.expiresAt, account_id: found.card.id, snapshot_id: snapshotId,
+          changes: plan.changes, proposed: accountSnapshotOut(plan.card, plan.snapshot),
+          next_step: 'Show the changes to the person. If they approve, send the same request with "mode": "commit", this preview_token and "user_approved": true.',
+        })
+      }
+      await verifyCommit(secret, body, { credentialId: who.credential_id, operation, now: nowMs })
+      const plan = planAccountSnapshotUpdate(body, found, snapshotId, opts)
+      if (!plan.changes.length) return reply(200, { mode: 'commit', account_id: found.card.id, version: found.version, snapshot: accountSnapshotOut(found.card, plan.snapshot), changed_fields: [], unchanged: true })
+      const result = await db.write('correct_account_snapshot', [{ op: 'update', card: plan.card, expected_version: found.version, fields: ['snapshots'] }], idemKey ? { key: idemKey, hash: await sha256(operation) } : null)
+      return reply(200, { mode: 'commit', account_id: found.card.id, version: result.result[0].version, snapshot: accountSnapshotOut(plan.card, plan.snapshot), changed_fields: plan.changes.map((change) => change.field), ...(result.replayed && { replayed: true }) })
     }
 
     // Adding an account (optionally linking the platform's existing publications in the same approval)

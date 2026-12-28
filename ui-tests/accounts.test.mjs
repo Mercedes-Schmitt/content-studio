@@ -79,8 +79,11 @@ test('Account Analytics: empty state, adding accounts, linking existing publicat
   await page.waitForSelector('.account-content tbody tr')
   assert.match(await text(page, '.account-tab.active'), /@mercedes\.schmitt/)
   const listed = await page.$$eval('.account-content td[data-label="Idea"]', (nodes) => nodes.map((node) => node.textContent))
-  assert.equal(listed.length, offered.length)
-  assert.ok(listed.some((item) => item.endsWith('Lantern festival reel')) && listed.some((item) => item.endsWith('Rice terraces carousel')))
+  // Only what's posted is listed (the carousel is linked but not posted yet).
+  assert.ok(listed.length > 0 && listed.length < offered.length)
+  assert.ok(listed.some((item) => item.endsWith('Lantern festival reel')))
+  assert.ok(!listed.some((item) => item.endsWith('Rice terraces carousel')))
+  assert.equal((await card('post')).publications['ig-post'].account, ig.id)
 
   // The same handle again (any case) is refused; a second Instagram account isn't offered the old publications.
   await addAccount(page, 'instagram', 'Mercedes.Schmitt')
@@ -145,6 +148,66 @@ test('idea page: several accounts means picking one; a platform with one account
   assert.equal(await page.$('select[aria-label="TikTok account"]'), null)
   await page.click('.idea-page button[type="submit"]')
   await until(async () => (await card('reel')).publications?.tiktok?.account === tt.id)
+  assert.deepEqual(errors, [])
+  await page.close()
+})
+
+test('account tab: published content is posted only, newest first, with Open idea; snapshots are added, corrected and kept', async () => {
+  const page = await browser.newPage()
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.setViewport({ width: 1280, height: 900 })
+  const ig = (await accounts()).find((item) => item.platform === 'instagram' && item.handle === 'mercedes.schmitt')
+  await page.goto(`${studio.url}/#analytics/accounts/${ig.id}`, { waitUntil: 'networkidle0' })
+  await page.waitForSelector('.account-snapshots')
+
+  // Published content: only posted publications, newest posted date first, each with Open idea.
+  const rows = await page.$$eval('.account-content tbody tr', (nodes) => nodes.map((node) => ({ date: node.querySelector('[data-label="Published"]').textContent, idea: node.querySelector('[data-label="Idea"]').textContent, open: node.querySelector('a.button')?.getAttribute('href') })))
+  assert.ok(rows.length >= 1)
+  assert.ok(!rows.some((row) => row.idea.endsWith('Rice terraces carousel')), 'the unposted carousel isn’t listed')
+  const dates = rows.map((row) => Date.parse(row.date))
+  assert.deepEqual(dates, [...dates].sort((a, b) => b - a))
+  const reel = rows.find((row) => row.idea.endsWith('Lantern festival reel'))
+  assert.equal(reel.open, '#planner/idea/reel')
+
+  // Add a snapshot: follower total plus weekly numbers.
+  await click(page, 'Add snapshot', '.account-snapshots')
+  await page.waitForSelector('.snapshot-dialog')
+  const field = (label) => `.snapshot-dialog label:has(> input[type="text"]):nth-of-type(1)`
+  const setMetric = (label, value) => page.evaluate((name, val) => {
+    const box = [...document.querySelectorAll('.snapshot-metrics label')].find((node) => node.firstChild.textContent.trim() === name).querySelector('input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, val)
+    box.dispatchEvent(new Event('input', { bubbles: true }))
+  }, label, value)
+  void field
+  await set(page, '.snapshot-dialog input[type="datetime-local"]', '2026-12-27T09:30')
+  await setMetric('Total followers', '12.4K')
+  await setMetric('Followers gained', '310')
+  await setMetric('Views', '1.2M')
+  await click(page, 'Add snapshot', '.snapshot-dialog')
+  await until(async () => (await card(ig.id)).snapshots?.length === 1)
+  const [stored] = (await card(ig.id)).snapshots
+  assert.deepEqual([stored.capturedAt, stored.periodStart, stored.periodEnd], ['2026-12-27T09:30', '2026-12-21', '2026-12-27']) // last 7 days by default
+  assert.deepEqual(stored.metrics, { followers: 12400, followersGained: 310, views: 1200000 }) // blanks not stored as 0
+  await page.waitForSelector('.account-snapshot')
+  assert.match(await text(page, '.account-latest'), /12,400/)
+  assert.match(await text(page, '.account-snapshot'), /7 days: Dec 21 – Dec 27/)
+
+  // The same moment again is refused; a correction keeps the same snapshot.
+  await click(page, 'Add snapshot', '.account-snapshots')
+  await page.waitForSelector('.snapshot-dialog')
+  await set(page, '.snapshot-dialog input[type="datetime-local"]', '2026-12-27T09:30')
+  await setMetric('Total followers', '12500')
+  await click(page, 'Add snapshot', '.snapshot-dialog')
+  assert.match(await text(page, '.snapshot-dialog [role="alert"]'), /already a snapshot captured at 2026-12-27 09:30/)
+  await page.click('.snapshot-dialog .close')
+  await click(page, 'Correct', '.account-snapshot')
+  await page.waitForSelector('.snapshot-dialog')
+  await setMetric('Views', '1.25M')
+  await click(page, 'Save correction', '.snapshot-dialog')
+  await until(async () => (await card(ig.id)).snapshots[0].metrics.views === 1250000)
+  assert.equal((await card(ig.id)).snapshots.length, 1)
+  assert.equal((await card(ig.id)).snapshots[0].id, stored.id)
   assert.deepEqual(errors, [])
   await page.close()
 })

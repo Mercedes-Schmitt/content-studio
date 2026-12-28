@@ -3,7 +3,7 @@
   "info": {
     "title": "Content Studio API",
     "version": "1.0.0",
-    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas.\n\nAn idea can be for any number of platforms (platforms: a list of ids, e.g. [\"tiktok\", \"blog\"]); it is still one idea with one phase, post date, caption, script and shot list. The older single \"platform\" field is still accepted on writes (deprecated) and never removes a platform.\n\nEach platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.\n\nPerformance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea's other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Several snapshots across ideas can be recorded together with POST /api/v1/analytics/snapshots (one preview and approval, all or nothing). Deleting a snapshot is done on the website.\n\nSocial media accounts (GET/POST /api/v1/accounts, GET/PATCH /api/v1/accounts/{id}): each publication on Instagram, TikTok or YouTube can be linked to the account it goes out on (publications[].account_id), by the account’s permanent id. When exactly one active account fits a platform, a newly added platform is linked to it on its own; with several, pick one. Existing publications are never linked without approval. Accounts are archived, never deleted.\n\nBlog articles (the stories themselves, in the site repo) are listed read-only by GET /api/v1/blog-articles: status (draft, scheduled, published), dates, what blocks a draft, and the linked idea. Publishing or scheduling an article is done on the website.\n\nBlog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata)."
+    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas.\n\nAn idea can be for any number of platforms (platforms: a list of ids, e.g. [\"tiktok\", \"blog\"]); it is still one idea with one phase, post date, caption, script and shot list. The older single \"platform\" field is still accepted on writes (deprecated) and never removes a platform.\n\nEach platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.\n\nPerformance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea's other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Several snapshots across ideas can be recorded together with POST /api/v1/analytics/snapshots (one preview and approval, all or nothing). Deleting a snapshot is done on the website.\n\nAccount analytics (GET/POST /api/v1/accounts/{id}/snapshots, PATCH .../snapshots/{snapshot_id}): snapshots of a whole account (total followers as of the capture time; followers gained and lost, views, reach and engagement for a reporting period), kept as history separately from each post’s analytics. Metrics differ by platform. Account numbers are never the sum of posts’ numbers.\n\nSocial media accounts (GET/POST /api/v1/accounts, GET/PATCH /api/v1/accounts/{id}): each publication on Instagram, TikTok or YouTube can be linked to the account it goes out on (publications[].account_id), by the account’s permanent id. When exactly one active account fits a platform, a newly added platform is linked to it on its own; with several, pick one. Existing publications are never linked without approval. Accounts are archived, never deleted.\n\nBlog articles (the stories themselves, in the site repo) are listed read-only by GET /api/v1/blog-articles: status (draft, scheduled, published), dates, what blocks a draft, and the linked idea. Publishing or scheduling an article is done on the website.\n\nBlog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata)."
   },
   "servers": [
     {
@@ -3145,6 +3145,599 @@
         }
       }
     },
+    "/api/v1/accounts/{id}/snapshots": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The account id.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getAccountAnalytics",
+        "summary": "An account’s analytics snapshots (followers, views, reach...), latest capture first, and which metrics its platform has.",
+        "parameters": [
+          {
+            "name": "captured_from",
+            "in": "query",
+            "required": false,
+            "description": "Only snapshots captured on or after this date.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "captured_to",
+            "in": "query",
+            "required": false,
+            "description": "Only snapshots captured on or before this date.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountAnalytics"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "recordAccountSnapshot",
+        "summary": "Record an account analytics snapshot. Preview first, then commit. Never replaces another snapshot.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Required when committing. Retrying with the same key and body returns the first result instead of creating again; the same key with a different body is a 409.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "captured_at"
+                ],
+                "properties": {
+                  "captured_at": {
+                    "type": "string",
+                    "description": "When the numbers were read (for a screenshot, when it was taken): studio time like 2026-12-28T09:30, or a timestamp with Z or an offset. Not in the future."
+                  },
+                  "period_start": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "First day of the reporting period, e.g. the app’s “Last 7 days”. Needed (with period_end) for any metric other than followers."
+                  },
+                  "period_end": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "Last day of the period; not after the capture date."
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "manual",
+                      "screenshot"
+                    ]
+                  },
+                  "metrics": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Only metrics the account’s platform has (see available_metrics). Leave out or send null for not recorded; never send 0 for unknown.",
+                    "properties": {
+                      "followers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Total followers (total as of captured_at). Platforms: instagram, tiktok, youtube."
+                      },
+                      "followers_gained": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Followers gained. Platforms: instagram, tiktok, youtube."
+                      },
+                      "followers_lost": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Followers lost. Platforms: instagram, tiktok, youtube."
+                      },
+                      "views": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Views. Platforms: instagram, tiktok, youtube."
+                      },
+                      "accounts_reached": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Accounts reached. Platforms: instagram, tiktok, youtube."
+                      },
+                      "profile_visits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Profile visits. Platforms: instagram, tiktok."
+                      },
+                      "likes": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Likes. Platforms: instagram, tiktok, youtube."
+                      },
+                      "comments": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Comments. Platforms: instagram, tiktok, youtube."
+                      },
+                      "shares": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Shares. Platforms: instagram, tiktok, youtube."
+                      },
+                      "saves": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Saves. Platforms: instagram, tiktok (if shown)."
+                      },
+                      "watch_time_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Watch time, in seconds. Platforms: instagram (if shown), tiktok, youtube."
+                      },
+                      "returning_viewers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Returning viewers. Platforms: instagram (if shown), tiktok (if shown), youtube."
+                      },
+                      "external_link_clicks": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "External link clicks. Platforms: instagram (if shown), tiktok (if shown), youtube (if shown)."
+                      }
+                    }
+                  },
+                  "notes": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 2000
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "commit"
+                    ],
+                    "default": "preview",
+                    "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                  },
+                  "preview_token": {
+                    "type": "string",
+                    "description": "From the preview. Required to commit."
+                  },
+                  "user_approved": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "Required to commit. Send it only after the person approved the preview."
+                  },
+                  "exclude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "change_id values from the preview to leave out when committing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AccountSnapshotPreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AccountSnapshotCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSnapshotCommit"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{id}/snapshots/{snapshot_id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The account id.",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "snapshot_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "correctAccountSnapshot",
+        "summary": "Correct an account snapshot (it keeps its id, so nothing is duplicated). Only what is sent changes; a metric set to null is cleared. Preview first, then commit.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Optional when committing: a retry with the same key returns the first result.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "captured_at": {
+                    "type": "string",
+                    "description": "When the numbers were read (for a screenshot, when it was taken): studio time like 2026-12-28T09:30, or a timestamp with Z or an offset. Not in the future."
+                  },
+                  "period_start": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "First day of the reporting period, e.g. the app’s “Last 7 days”. Needed (with period_end) for any metric other than followers."
+                  },
+                  "period_end": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "Last day of the period; not after the capture date."
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "manual",
+                      "screenshot"
+                    ]
+                  },
+                  "metrics": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Only metrics the account’s platform has (see available_metrics). Leave out or send null for not recorded; never send 0 for unknown.",
+                    "properties": {
+                      "followers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Total followers (total as of captured_at). Platforms: instagram, tiktok, youtube."
+                      },
+                      "followers_gained": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Followers gained. Platforms: instagram, tiktok, youtube."
+                      },
+                      "followers_lost": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Followers lost. Platforms: instagram, tiktok, youtube."
+                      },
+                      "views": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Views. Platforms: instagram, tiktok, youtube."
+                      },
+                      "accounts_reached": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Accounts reached. Platforms: instagram, tiktok, youtube."
+                      },
+                      "profile_visits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Profile visits. Platforms: instagram, tiktok."
+                      },
+                      "likes": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Likes. Platforms: instagram, tiktok, youtube."
+                      },
+                      "comments": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Comments. Platforms: instagram, tiktok, youtube."
+                      },
+                      "shares": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Shares. Platforms: instagram, tiktok, youtube."
+                      },
+                      "saves": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Saves. Platforms: instagram, tiktok (if shown)."
+                      },
+                      "watch_time_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Watch time, in seconds. Platforms: instagram (if shown), tiktok, youtube."
+                      },
+                      "returning_viewers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Returning viewers. Platforms: instagram (if shown), tiktok (if shown), youtube."
+                      },
+                      "external_link_clicks": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "External link clicks. Platforms: instagram (if shown), tiktok (if shown), youtube (if shown)."
+                      }
+                    }
+                  },
+                  "notes": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 2000
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "commit"
+                    ],
+                    "default": "preview",
+                    "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                  },
+                  "preview_token": {
+                    "type": "string",
+                    "description": "From the preview. Required to commit."
+                  },
+                  "user_approved": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "Required to commit. Send it only after the person approved the preview."
+                  },
+                  "exclude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "change_id values from the preview to leave out when committing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AccountSnapshotPreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AccountSnapshotCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
     "/api/v1/blog-articles": {
       "get": {
         "operationId": "listBlogArticles",
@@ -6182,6 +6775,8 @@
           "status",
           "archived_at",
           "linked_publications",
+          "snapshot_count",
+          "last_captured_at",
           "version",
           "created_at",
           "updated_at"
@@ -6233,6 +6828,17 @@
           "linked_publications": {
             "type": "integer",
             "description": "How many publications are linked to it."
+          },
+          "snapshot_count": {
+            "type": "integer",
+            "description": "How many account analytics snapshots it has (GET /api/v1/accounts/{id}/snapshots)."
+          },
+          "last_captured_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its latest snapshot was captured (studio time)."
           },
           "version": {
             "type": "integer"
@@ -6300,6 +6906,266 @@
                 }
               }
             }
+          }
+        }
+      },
+      "AccountSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "captured_at",
+          "period_start",
+          "period_end",
+          "period_days",
+          "source",
+          "metrics",
+          "notes",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "captured_at": {
+            "type": "string",
+            "description": "When the numbers were read (studio time, YYYY-MM-DDTHH:MM)."
+          },
+          "period_start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "First day of the reporting period (included)."
+          },
+          "period_end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Last day of the reporting period (included)."
+          },
+          "period_days": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "screenshot"
+            ]
+          },
+          "metrics": {
+            "type": "object",
+            "description": "Every metric the account’s platform has; null = not recorded (never zero). followers is the total as of captured_at; the others cover the period.",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AccountAnalytics": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "account_id",
+          "platform",
+          "handle",
+          "version",
+          "timezone",
+          "available_metrics",
+          "snapshot_count",
+          "snapshots"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "available_metrics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "label",
+                "unit",
+                "point_in_time",
+                "availability"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "count",
+                    "seconds"
+                  ]
+                },
+                "point_in_time": {
+                  "type": "boolean"
+                },
+                "availability": {
+                  "type": "string",
+                  "enum": [
+                    "always",
+                    "sometimes"
+                  ],
+                  "description": "sometimes: the app only shows it for some accounts or periods."
+                }
+              }
+            }
+          },
+          "snapshot_count": {
+            "type": "integer",
+            "description": "All snapshots, before any captured_from/captured_to filter."
+          },
+          "snapshots": {
+            "type": "array",
+            "description": "Latest capture first. Each is a separate reading: compare them, never add them up (periods may overlap).",
+            "items": {
+              "$ref": "#/components/schemas/AccountSnapshot"
+            }
+          }
+        }
+      },
+      "AccountSnapshotPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "account_id"
+        ],
+        "properties": {
+          "mode": {
+            "const": "preview"
+          },
+          "preview_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "proposed": {
+            "$ref": "#/components/schemas/AccountSnapshot"
+          },
+          "existing_snapshots": {
+            "type": "integer"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "field",
+                "current",
+                "proposed"
+              ],
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "current": {},
+                "proposed": {}
+              }
+            }
+          },
+          "message": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string"
+          }
+        }
+      },
+      "AccountSnapshotCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "account_id",
+          "version",
+          "snapshot"
+        ],
+        "properties": {
+          "mode": {
+            "const": "commit"
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/AccountSnapshot"
+          },
+          "changed_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unchanged": {
+            "type": "boolean"
+          },
+          "replayed": {
+            "type": "boolean"
           }
         }
       },
