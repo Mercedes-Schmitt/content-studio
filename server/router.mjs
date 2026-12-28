@@ -3,7 +3,7 @@
 // admin (auth.mjs); the admin's own token is then used for every database call, so Supabase's rules apply too.
 import { checkAdmin, supabaseConfig } from './auth.mjs'
 import { handleApi } from './api/handler.mjs'
-import { AnalyticsConflict, CardConflict, TooManyDeletes, supabaseStore } from './cardStore.mjs'
+import { AccountConflict, AnalyticsConflict, CardConflict, TooManyDeletes, supabaseStore } from './cardStore.mjs'
 import { localNow, localToday } from '../shared/dates.mjs'
 import { DraftError, cancelSchedule, draftSetup, listStories, publishDraft, scheduleDraft, splitStories } from './drafts.mjs'
 import { supabaseKv } from './kv.mjs'
@@ -88,6 +88,7 @@ export async function handle(request, env = {}, deps = {}) {
       try { return json(200, { cards: await store.apply({ save: body.save || [], remove: body.remove || [], now: latest }) }) } catch (error) {
         if (error instanceof TooManyDeletes) return json(409, { error: error.message })
         if (error instanceof AnalyticsConflict) return json(409, { error: error.message, analytics: true })
+        if (error instanceof AccountConflict) return json(409, { error: error.message })
         if (error instanceof CardConflict) return json(409, { error: error.message, conflict: true, ids: error.ids })
         throw error
       }

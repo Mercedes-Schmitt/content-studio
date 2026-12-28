@@ -8,6 +8,8 @@ export const CATEGORIES = [
   // Not shown on a page of its own: each series you create is one of these cards, and ideas point to it by id, so
   // renaming a series renames it on every idea at once.
   { id: 'series', label: 'Series' },
+  // A social media account (Account Analytics): publications point to it by id. See shared/accounts.mjs.
+  { id: 'account', label: 'Account' },
 ]
 
 // Where an idea is in its life. "Scheduled" means it's made and booked to post; "Posted" means it's out. Either way

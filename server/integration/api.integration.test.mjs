@@ -658,7 +658,7 @@ test('posted: an idea moves from scheduled to posted with preview and approval, 
   conforms('/api/v1/content-ideas/{id}', 'patch', 200, posted.preview.body)
   // Posted marks its platform posted today (the test clock's date), shown in the preview like any other change.
   assert.deepEqual(posted.preview.body.changes.map((c) => c.change_id), ['publications.tiktok', 'phase'])
-  assert.deepEqual(posted.preview.body.changes[0].proposed, { platform: 'tiktok', status: 'posted', published_date: '2026-12-20', published_time: null, url: null, date_verified: true })
+  assert.deepEqual(posted.preview.body.changes[0].proposed, { platform: 'tiktok', status: 'posted', published_date: '2026-12-20', published_time: null, url: null, account_id: null, account_handle: null, date_verified: true })
   assert.deepEqual(posted.preview.body.changes[1], { change_id: 'phase', field: 'phase', action: 'replace', current: 'scheduled', proposed: 'posted' })
   assert.equal(posted.commit.status, 200)
   const idea = (await call(`/api/v1/content-ideas/${ref}`)).body
@@ -725,7 +725,7 @@ test('per-platform publishing: preview and approval, one platform at a time, ver
   conforms('/api/v1/content-ideas/{id}', 'get', 200, idea)
   assert.equal(idea.publishing.publication_status, 'partially-posted')
   assert.equal(idea.publishing.phase, 'production')
-  assert.deepEqual(idea.publishing.publications[0], { platform: 'tiktok', status: 'posted', published_date: '2026-12-20', published_time: null, url: 'https://www.tiktok.com/@me/video/1', date_verified: true, analytics_snapshots: 0 })
+  assert.deepEqual(idea.publishing.publications[0], { platform: 'tiktok', status: 'posted', published_date: '2026-12-20', published_time: null, url: 'https://www.tiktok.com/@me/video/1', account_id: null, account_handle: null, date_verified: true, analytics_snapshots: 0 })
 
   // A stale update is refused; a commit without approval changes nothing.
   const stale = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 1, publications: [{ platform: 'blog', status: 'posted' }], mode: 'preview' } })
@@ -761,7 +761,7 @@ test('migration: posted ideas saved before per-platform publishing keep everythi
   const { approve, call, site } = await setup({ before })
   const get = async (ref) => (await call(`/api/v1/content-ideas/${ref}`)).body
   const single = await get('IDEA-001')
-  assert.deepEqual(single.publishing.publications, [{ platform: 'ig-reel', status: 'posted', published_date: '2026-11-30', published_time: null, url: null, distribution: null, date_verified: false, analytics_snapshots: 0 }])
+  assert.deepEqual(single.publishing.publications, [{ platform: 'ig-reel', status: 'posted', published_date: '2026-11-30', published_time: null, url: null, distribution: null, account_id: null, account_handle: null, date_verified: false, analytics_snapshots: 0 }])
   // Posted on all its platforms: out of the backlog ranking, so no rank #.
   assert.deepEqual([single.creative.caption, single.rank, single.publishing.platforms, single.publishing.target_post_date], ['Keep', null, ['ig-reel'], '2026-11-30'])
   const multi = await get('IDEA-002')
@@ -791,7 +791,7 @@ test('older clients: an integration sending only "phase": "posted" still works a
   const posted = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, phase: 'posted' })
   assert.equal(posted.commit.status, 200)
   const idea = (await call(`/api/v1/content-ideas/${ref}`)).body
-  assert.deepEqual(idea.publishing.publications, [{ platform: 'tiktok', status: 'posted', published_date: '2026-12-20', published_time: null, url: null, date_verified: true, analytics_snapshots: 0 }])
+  assert.deepEqual(idea.publishing.publications, [{ platform: 'tiktok', status: 'posted', published_date: '2026-12-20', published_time: null, url: null, account_id: null, account_handle: null, date_verified: true, analytics_snapshots: 0 }])
   assert.equal((await call('/api/v1/content-ideas?scheduled=true')).body.items.length, 1)
 })
 
@@ -1159,4 +1159,241 @@ test('blog articles: a clear 503 when the site repo isn’t connected', async ()
   const response = await call('/api/v1/blog-articles')
   assert.equal(response.status, 503)
   assert.equal(response.body.error.code, 'not_set_up')
+})
+
+test('accounts through the API: add, link existing publications with approval, pick per publication, rename and archive keep links', async () => {
+  const { call, approve, site, tokens } = await setup()
+  // Existing ideas from before accounts: one posted Reel, one TikTok.
+  const before = await approve('/api/v1/content-ideas', 'POST', { ideas: [
+    { title: 'Kyoto reel', platforms: ['ig-reel', 'tiktok'], publications: [{ platform: 'ig-reel', status: 'posted', published_date: '2026-12-01' }] },
+    { title: 'Bali post', platforms: ['ig-post'] },
+  ] })
+  const [kyoto, bali] = before.commit.body.created
+
+  // The first Instagram account, taking over the existing Instagram publications: the preview lists each one.
+  const body = { platform: 'instagram', handle: '@Mercedes.Schmitt', display_name: 'Mercedes', link_existing_publications: true }
+  const preview = await call('/api/v1/accounts', { method: 'POST', body: { ...body, mode: 'preview' } })
+  assert.equal(preview.status, 200)
+  conforms('/api/v1/accounts', 'post', 200, preview.body)
+  assert.equal(preview.body.first_for_platform, true)
+  assert.deepEqual(preview.body.links.map((link) => [link.ref, link.platform]), [[kyoto.ref, 'ig-reel'], [bali.ref, 'ig-post']])
+  assert.equal((await call('/api/v1/accounts')).body.items.length, 0) // a preview changes nothing
+  const idem = crypto.randomUUID()
+  const commit = await call('/api/v1/accounts', { method: 'POST', headers: { 'Idempotency-Key': idem }, body: { ...body, mode: 'commit', preview_token: preview.body.preview_token, user_approved: true, exclude: [preview.body.links[1].change_id] } })
+  assert.equal(commit.status, 201)
+  conforms('/api/v1/accounts', 'post', 201, commit.body)
+  assert.deepEqual(commit.body.linked_ideas.map((item) => item.ref), [kyoto.ref])
+  assert.deepEqual(commit.body.excluded, [preview.body.links[1].change_id])
+  const igId = commit.body.account.id
+  // A retry returns the first result; it doesn't add the account twice.
+  const retry = await call('/api/v1/accounts', { method: 'POST', headers: { 'Idempotency-Key': idem }, body: { ...body, mode: 'commit', preview_token: preview.body.preview_token, user_approved: true, exclude: [preview.body.links[1].change_id] } })
+  assert.equal(retry.status, 200)
+  assert.equal(retry.body.replayed, true)
+  assert.equal(retry.body.account.id, igId)
+
+  let idea = (await call(`/api/v1/content-ideas/${kyoto.ref}`)).body
+  conforms('/api/v1/content-ideas/{id}', 'get', 200, idea)
+  const pubs = Object.fromEntries(idea.publishing.publications.map((item) => [item.platform, item]))
+  assert.deepEqual([pubs['ig-reel'].account_id, pubs['ig-reel'].account_handle, pubs['ig-reel'].published_date], [igId, 'Mercedes.Schmitt', '2026-12-01']) // date unchanged
+  assert.equal(pubs.tiktok.account_id, null)
+  assert.equal((await call(`/api/v1/content-ideas/${bali.ref}`)).body.publishing.publications[0].account_id, null) // excluded: not linked
+
+  // Duplicates (ignoring case and the @) are refused; the same handle on another platform is fine.
+  const dup = await call('/api/v1/accounts', { method: 'POST', body: { platform: 'instagram', handle: 'mercedes.schmitt', mode: 'preview' } })
+  assert.equal(dup.status, 409)
+  assert.equal(dup.body.error.code, 'duplicate_account')
+  const tiktok = await approve('/api/v1/accounts', 'POST', { platform: 'tiktok', handle: 'mercedes.schmitt' })
+  assert.equal(tiktok.commit.status, 201)
+  const ttId = tiktok.commit.body.account.id
+  // A second Instagram account: link_existing_publications is only for the first.
+  const notFirst = await call('/api/v1/accounts', { method: 'POST', body: { platform: 'instagram', handle: 'actuallyonmymind', link_existing_publications: true, mode: 'preview' } })
+  assert.equal(notFirst.status, 400)
+  assert.equal(notFirst.body.error.details[0].code, 'not_first_account')
+  const ig2 = await approve('/api/v1/accounts', 'POST', { platform: 'instagram', handle: 'actuallyonmymind' })
+  const ig2Id = ig2.commit.body.account.id
+
+  // New ideas: one TikTok account, linked on its own; two Instagram accounts, so none is picked (with a warning).
+  const fresh = await approve('/api/v1/content-ideas', 'POST', { title: 'Hanoi', platforms: ['tiktok', 'ig-reel'] })
+  assert.deepEqual(fresh.preview.body.ideas[0].accounts, [{ platform: 'tiktok', account_id: ttId, account_handle: 'mercedes.schmitt' }])
+  assert.deepEqual(fresh.preview.body.warnings.map((w) => w.code), ['account_needed'])
+  const hanoi = (await call(`/api/v1/content-ideas/${fresh.commit.body.created[0].ref}`)).body
+  assert.deepEqual(hanoi.publishing.publications.map((item) => [item.platform, item.account_id]), [['tiktok', ttId], ['ig-reel', null]])
+
+  // Picking an account per publication: the right platform only.
+  const wrong = await call(`/api/v1/content-ideas/${hanoi.ref}`, { method: 'PATCH', body: { expected_version: hanoi.version, publications: [{ platform: 'ig-reel', account_id: ttId }], mode: 'preview' } })
+  assert.equal(wrong.status, 400)
+  assert.equal(wrong.body.error.details[0].code, 'wrong_platform')
+  const blog = await call(`/api/v1/content-ideas/${hanoi.ref}`, { method: 'PATCH', body: { expected_version: hanoi.version, platforms: ['tiktok', 'ig-reel', 'blog'], publications: [{ platform: 'blog', account_id: igId }], mode: 'preview' } })
+  assert.equal(blog.body.error.details[0].code, 'not_applicable')
+  const picked = await approve(`/api/v1/content-ideas/${hanoi.ref}`, 'PATCH', { expected_version: hanoi.version, publications: [{ platform: 'ig-reel', account_id: ig2Id }] })
+  assert.equal(picked.commit.status, 200)
+  assert.deepEqual(picked.preview.body.changes.map((change) => [change.change_id, change.proposed.account_id]), [['publications.ig-reel', ig2Id]])
+
+  // Filtering ideas by account.
+  const byAccount = await call(`/api/v1/content-ideas?account_id=${igId}&fields=title`)
+  assert.deepEqual(byAccount.body.items.map((item) => item.title), ['Kyoto reel'])
+
+  // Renaming keeps the links; the new handle shows everywhere.
+  let ig = (await call(`/api/v1/accounts/${igId}`)).body
+  conforms('/api/v1/accounts/{id}', 'get', 200, ig)
+  assert.deepEqual(ig.publications.map((item) => [item.ref, item.platform]), [[kyoto.ref, 'ig-reel']])
+  const renamed = await approve(`/api/v1/accounts/${igId}`, 'PATCH', { expected_version: ig.version, handle: 'mercedes.travels' })
+  conforms('/api/v1/accounts/{id}', 'patch', 200, renamed.preview.body)
+  conforms('/api/v1/accounts/{id}', 'patch', 200, renamed.commit.body)
+  assert.equal(renamed.commit.status, 200)
+  idea = (await call(`/api/v1/content-ideas/${kyoto.ref}`)).body
+  assert.deepEqual(idea.publishing.publications.filter((item) => item.platform === 'ig-reel').map((item) => [item.account_id, item.account_handle]), [[igId, 'mercedes.travels']])
+  // Renaming to a handle another Instagram account has is refused; the platform can't change.
+  ig = (await call(`/api/v1/accounts/${igId}`)).body
+  assert.equal((await call(`/api/v1/accounts/${igId}`, { method: 'PATCH', body: { expected_version: ig.version, handle: 'ActuallyOnMyMind', mode: 'preview' } })).body.error.code, 'duplicate_account')
+  assert.equal((await call(`/api/v1/accounts/${igId}`, { method: 'PATCH', body: { expected_version: ig.version, platform: 'youtube', mode: 'preview' } })).body.error.details[0].code, 'not_changeable')
+
+  // Archiving keeps the history, but it can't be picked for a publication any more (one already linked stays).
+  const archived = await approve(`/api/v1/accounts/${igId}`, 'PATCH', { expected_version: ig.version, archived: true })
+  assert.equal(archived.commit.status, 200)
+  ig = (await call(`/api/v1/accounts/${igId}`)).body
+  assert.deepEqual([ig.status, ig.linked_publications], ['archived', 1])
+  assert.deepEqual((await call('/api/v1/accounts?status=archived')).body.items.map((item) => item.id), [igId])
+  conforms('/api/v1/accounts', 'get', 200, (await call('/api/v1/accounts')).body)
+  const baliNow = (await call(`/api/v1/content-ideas/${bali.ref}`)).body
+  const pickArchived = await call(`/api/v1/content-ideas/${bali.ref}`, { method: 'PATCH', body: { expected_version: baliNow.version, publications: [{ platform: 'ig-post', account_id: igId }], mode: 'preview' } })
+  assert.equal(pickArchived.body.error.details[0].code, 'account_archived')
+  idea = (await call(`/api/v1/content-ideas/${kyoto.ref}`)).body
+  const keep = await approve(`/api/v1/content-ideas/${kyoto.ref}`, 'PATCH', { expected_version: idea.version, priority: 'high' })
+  assert.equal(keep.commit.status, 200)
+  assert.equal((await call(`/api/v1/content-ideas/${kyoto.ref}`)).body.publishing.publications.find((item) => item.platform === 'ig-reel').account_id, igId)
+
+  // A read-only token can look but not add; nothing commits without approval.
+  assert.equal((await call('/api/v1/accounts', { token: tokens.read })).status, 200)
+  assert.equal((await call('/api/v1/accounts', { method: 'POST', token: tokens.read, body: { platform: 'youtube', handle: 'x', mode: 'preview' } })).status, 403)
+  const sneaky = await call('/api/v1/accounts', { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: { platform: 'youtube', handle: 'x', mode: 'commit', user_approved: true } })
+  assert.equal(sneaky.status, 400)
+  assert.equal((await call('/api/v1/accounts?platform=youtube')).body.items.length, 0)
+
+  // The website sees the same accounts and links.
+  const cards = (await site('/api/planner')).body.cards
+  assert.deepEqual(cards.filter((card) => card.kind === 'account').map((card) => card.handle).sort(), ['actuallyonmymind', 'mercedes.schmitt', 'mercedes.travels'])
+})
+
+test('accounts on the website: duplicate handles and platform changes are refused by the save check', async () => {
+  const { site } = await setup()
+  const ig = { id: 'acc-1', kind: 'account', title: 'me', platform: 'instagram', handle: 'me', archived: false }
+  assert.equal((await site('/api/planner', { method: 'PUT', body: { save: [ig], remove: [] } })).status, 200)
+  const dup = await site('/api/planner', { method: 'PUT', body: { save: [{ ...ig, id: 'acc-2', handle: 'ME', title: 'ME' }], remove: [] } })
+  assert.equal(dup.status, 409)
+  assert.match(dup.body.error, /already set up on Instagram/)
+  const stored = (await site('/api/planner')).body.cards.find((card) => card.id === 'acc-1')
+  const moved = await site('/api/planner', { method: 'PUT', body: { save: [{ ...stored, platform: 'tiktok' }], remove: [] } })
+  assert.equal(moved.status, 409)
+  assert.match(moved.body.error, /platform can’t be changed/)
+  assert.equal((await site('/api/planner', { method: 'PUT', body: { save: [{ ...ig, id: 'acc-3', platform: 'tiktok' }], remove: [] } })).status, 200)
+})
+
+test('account snapshots through the API: record with approval, platform metrics only, history kept, correct without duplicating, filter by date', async () => {
+  const { call, approve, site, tick, tokens } = await setup()
+  const ig = (await approve('/api/v1/accounts', 'POST', { platform: 'instagram', handle: 'me' })).commit.body.account.id
+  const yt = (await approve('/api/v1/accounts', 'POST', { platform: 'youtube', handle: 'me' })).commit.body.account.id
+  const base = `/api/v1/accounts/${ig}/snapshots`
+
+  let read = await call(base)
+  conforms('/api/v1/accounts/{id}/snapshots', 'get', 200, read.body)
+  assert.equal(read.body.snapshots.length, 0)
+  assert.ok(read.body.available_metrics.some((m) => m.name === 'followers' && m.point_in_time))
+
+  // A follower total on its own (no period), then a weekly snapshot.
+  const first = await approve(base, 'POST', { captured_at: '2026-12-13T09:00', metrics: { followers: 1000 } })
+  assert.equal(first.commit.status, 201)
+  conforms('/api/v1/accounts/{id}/snapshots', 'post', 200, first.preview.body)
+  conforms('/api/v1/accounts/{id}/snapshots', 'post', 201, first.commit.body)
+  const week = { captured_at: '2026-12-20T09:30', period_start: '2026-12-14', period_end: '2026-12-20', source: 'screenshot', metrics: { followers: 1080, followers_gained: 95, followers_lost: 15, views: 20400, accounts_reached: 9100, profile_visits: null } }
+  const idem = crypto.randomUUID()
+  const preview = await call(base, { method: 'POST', body: { ...week, mode: 'preview' } })
+  assert.deepEqual([preview.body.proposed.period_days, preview.body.proposed.metrics.external_link_clicks, preview.body.proposed.metrics.profile_visits], [7, null, null]) // blank, never 0
+  const commit = await call(base, { method: 'POST', headers: { 'Idempotency-Key': idem }, body: { ...week, mode: 'commit', preview_token: preview.body.preview_token, user_approved: true } })
+  assert.equal(commit.status, 201)
+  const retry = await call(base, { method: 'POST', headers: { 'Idempotency-Key': idem }, body: { ...week, mode: 'commit', preview_token: preview.body.preview_token, user_approved: true } })
+  assert.deepEqual([retry.status, retry.body.replayed, retry.body.snapshot.id], [200, true, commit.body.snapshot.id])
+
+  // Refused: a metric Instagram doesn't have, a period number without a period, the future, the same moment twice.
+  const badMetric = await call(`/api/v1/accounts/${yt}/snapshots`, { method: 'POST', body: { captured_at: '2026-12-20T09:00', period_start: '2026-12-14', period_end: '2026-12-20', metrics: { profile_visits: 3 }, mode: 'preview' } })
+  assert.equal(badMetric.body.error.details[0].code, 'not_available')
+  const noPeriod = await call(base, { method: 'POST', body: { captured_at: '2026-12-19T09:00', metrics: { views: 5 }, mode: 'preview' } })
+  assert.equal(noPeriod.body.error.details[0].code, 'period_required')
+  const future = await call(base, { method: 'POST', body: { captured_at: '2027-01-05T09:00', metrics: { followers: 5 }, mode: 'preview' } })
+  assert.equal(future.body.error.details[0].code, 'future_date')
+  const twice = await call(base, { method: 'POST', body: { captured_at: '2026-12-20T09:30', metrics: { followers: 1 }, mode: 'preview' } })
+  assert.deepEqual([twice.status, twice.body.error.code], [409, 'duplicate_snapshot'])
+  // Nothing is recorded without approval.
+  const sneaky = await call(base, { method: 'POST', headers: { 'Idempotency-Key': crypto.randomUUID() }, body: { captured_at: '2026-12-18T09:00', metrics: { followers: 1 }, mode: 'commit', user_approved: true } })
+  assert.equal(sneaky.status, 400)
+  assert.equal((await call(base, { method: 'POST', token: tokens.read, body: { captured_at: '2026-12-18T09:00', metrics: { followers: 1 }, mode: 'preview' } })).status, 403)
+
+  read = await call(base)
+  assert.deepEqual(read.body.snapshots.map((s) => s.captured_at), ['2026-12-20T09:30', '2026-12-13T09:00']) // latest first, both kept
+  assert.equal((await call(`/api/v1/accounts/${ig}`)).body.snapshot_count, 2)
+
+  // A correction changes the same snapshot (no duplicate); null clears a metric.
+  const id = commit.body.snapshot.id
+  tick(60_000)
+  const fix = await approve(`${base}/${id}`, 'PATCH', { metrics: { views: 21400, accounts_reached: null } })
+  conforms('/api/v1/accounts/{id}/snapshots/{snapshot_id}', 'patch', 200, fix.preview.body)
+  conforms('/api/v1/accounts/{id}/snapshots/{snapshot_id}', 'patch', 200, fix.commit.body)
+  assert.deepEqual(fix.preview.body.changes.map((c) => c.field), ['metrics.views', 'metrics.accounts_reached'])
+  read = await call(base)
+  assert.equal(read.body.snapshots.length, 2)
+  assert.deepEqual([read.body.snapshots[0].id, read.body.snapshots[0].metrics.views, read.body.snapshots[0].metrics.accounts_reached, read.body.snapshots[0].metrics.followers], [id, 21400, null, 1080])
+
+  // Separate histories per account; date filters.
+  assert.equal((await call(`/api/v1/accounts/${yt}/snapshots`)).body.snapshots.length, 0)
+  assert.deepEqual((await call(`${base}?captured_from=2026-12-14`)).body.snapshots.map((s) => s.id), [id])
+  assert.equal((await call(`${base}?captured_from=soon`)).status, 400)
+
+  // Audience and content cards: the platform's own set, checked like the website.
+  assert.ok(read.body.available_breakdowns.some((card) => card.name === 'active_times' && card.kind === 'times'))
+  const igTotals = await call(base, { method: 'POST', body: { captured_at: '2026-12-20T12:00', period_start: '2026-12-14', period_end: '2026-12-20', metrics: { likes: 40 }, mode: 'preview' } })
+  assert.equal(igTotals.body.error.details[0].code, 'not_available') // Instagram interactions go by content type
+  const cards = await approve(base, 'POST', { captured_at: '2026-12-20T12:00', period_start: '2026-12-14', period_end: '2026-12-20', metrics: { followers: 1100 }, breakdowns: {
+    gender: { women: 62, men: 37 }, top_countries: [{ name: 'Singapore', percent: 24 }, { name: 'Spain', percent: 11 }], views_by_content_type: { reels: { followers: 1200, non_followers: 8400 }, stories: { followers: 900 } },
+    active_times: { utc_offset: '+08:00', peaks: [{ days: ['wed', 'tue'], from: 3, to: 6 }], levels: { sun: [80, 81, 82, 77, 50, 22, 23, 64] } }, interactions_by_content_type: { reels: { likes: 1200, reposts: 12 }, stories: { replies: 9 } },
+  } })
+  assert.equal(cards.commit.status, 201)
+  conforms('/api/v1/accounts/{id}/snapshots', 'post', 201, cards.commit.body)
+  const out = cards.commit.body.snapshot
+  assert.deepEqual([out.metrics.followers, out.breakdowns.gender, out.breakdowns.active_times, out.breakdowns.top_cities, out.breakdowns.interactions_by_content_type],
+    [1100, { women: 62, men: 37 }, { utc_offset: '+08:00', peaks: [{ days: ['tue', 'wed'], from: 3, to: 6 }], levels: { sun: [80, 81, 82, 77, 50, 22, 23, 64] } }, null, { reels: { likes: 1200, reposts: 12 }, stories: { replies: 9 } }])
+  assert.ok(!('likes' in out.metrics)) // not offered for Instagram
+  assert.deepEqual(out.breakdowns.views_by_content_type, { reels: { followers: 1200, non_followers: 8400 }, stories: { followers: 900 } })
+  const tooMuch = await call(base, { method: 'POST', body: { captured_at: '2026-12-19T12:00', breakdowns: { gender: { women: 70, men: 40 } }, mode: 'preview' } })
+  assert.equal(tooMuch.body.error.details[0].field, 'breakdowns.gender')
+  const notOnYoutube = await call(`/api/v1/accounts/${yt}/snapshots`, { method: 'POST', body: { captured_at: '2026-12-19T12:00', breakdowns: { interactions_by_content_type: { reels: 50 } }, mode: 'preview' } })
+  assert.equal(notOnYoutube.body.error.details[0].code, 'not_available')
+
+  // The website sees the same snapshots on the account.
+  const card = (await site('/api/planner')).body.cards.find((item) => item.id === ig)
+  assert.deepEqual(card.snapshots.map((s) => s.metrics.followers ?? null), [1000, 1080, 1100])
+})
+
+test('TikTok snapshots through the API: its own numbers and cards, net followers below zero, rewards in dollars, quarter-hour peaks', async () => {
+  const { call, approve } = await setup()
+  const tt = (await approve('/api/v1/accounts', 'POST', { platform: 'tiktok', handle: 'me' })).commit.body.account.id
+  const base = `/api/v1/accounts/${tt}/snapshots`
+  const read = (await call(base)).body
+  assert.deepEqual(read.available_metrics.map((m) => m.name), ['followers', 'net_followers', 'views', 'accounts_reached', 'new_viewers', 'profile_visits', 'likes', 'comments', 'shares', 'estimated_rewards_usd'])
+  assert.deepEqual(read.available_metrics.filter((m) => ['net_followers', 'estimated_rewards_usd'].includes(m.name)).map((m) => m.unit), ['signed_count', 'usd'])
+  assert.ok(read.available_breakdowns.some((b) => b.name === 'viewer_active_times' && b.kind === 'clock'))
+  const body = {
+    captured_at: '2026-12-20T09:00', period_start: '2026-12-14', period_end: '2026-12-20',
+    metrics: { followers: 3120, net_followers: -3, views: 48200, estimated_rewards_usd: 12.4 },
+    breakdowns: { traffic_sources: { for_you: 82, search: 9.5 }, search_queries: [{ name: 'akihabara japan', percent: 6.3 }], viewer_age: { '55+': 4 }, viewer_active_times: { utc_offset: '+08:00', peaks: [{ from: '20:15', to: '21:00' }] } },
+  }
+  const done = await approve(base, 'POST', body)
+  assert.equal(done.commit.status, 201)
+  conforms('/api/v1/accounts/{id}/snapshots', 'post', 201, done.commit.body)
+  const out = done.commit.body.snapshot
+  assert.deepEqual([out.metrics.net_followers, out.metrics.estimated_rewards_usd, out.breakdowns.viewer_active_times], [-3, 12.4, { utc_offset: '+08:00', peaks: [{ from: '20:15', to: '21:00' }], levels: null }])
+  assert.ok(!('reposts' in out.metrics) && !('gender' in out.breakdowns), 'not part of TikTok’s view')
+  const old = await call(base, { method: 'POST', body: { captured_at: '2026-12-19T09:00', metrics: { reposts: 4 }, mode: 'preview' } })
+  assert.equal(old.body.error.details[0].code, 'not_available')
+  const offQuarter = await call(base, { method: 'POST', body: { captured_at: '2026-12-19T09:00', breakdowns: { viewer_active_times: { peaks: [{ from: '20:10', to: '21:00' }] } }, mode: 'preview' } })
+  assert.equal(offQuarter.body.error.details[0].field, 'breakdowns.viewer_active_times')
 })

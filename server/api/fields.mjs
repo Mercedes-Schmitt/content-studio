@@ -5,6 +5,7 @@ import { EFFORTS, FOOTAGE, LIMITS, PHASES, PILLARS, PLATFORMS, PRIORITIES, TYPES
 import { shotProgress } from '../../shared/ideaBank.mjs'
 import { METRICS, SOURCES, snapshotCount } from '../../shared/analytics.mjs'
 import { articleUrl } from '../../shared/articles.mjs'
+import { accountPlatformFor, accountPlatformLabel } from '../../shared/accounts.mjs'
 import { DISTRIBUTION_PLATFORM, IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, REEL_DISTRIBUTIONS, URL_MAX, ideaPublicationStatus, isTime, isUrl, publicationsOf } from '../../shared/publishing.mjs'
 
 // group: where the field sits in a full idea. creative: holds writing that a replace would lose. append: can be
@@ -127,7 +128,9 @@ export function dedupe(list, key = (item) => norm(item)) {
  * as they are; published_date or url null clears it. Returns { value: [{ platform, changes }] } or { errors }.
  * platforms: the idea's platforms after this request; today: no published date may be later than that.
  */
-export function checkPublications(raw, path, { platforms, today }) {
+// accounts: the account cards, to check account_id. current: the idea as stored (an archived account it's already
+// linked to may stay).
+export function checkPublications(raw, path, { platforms, today, accounts = [], current = null }) {
   const errors = []
   const bad = (where, code, message) => errors.push(fieldError(where, code, message))
   if (!Array.isArray(raw)) return { errors: [fieldError(path, 'invalid_type', 'publications must be a list of { "platform": "...", "status": "...", "published_date": "...", "url": "..." }.')] }
@@ -136,7 +139,7 @@ export function checkPublications(raw, path, { platforms, today }) {
   raw.forEach((item, index) => {
     const at = `${path}[${index}]`
     if (!item || typeof item !== 'object' || Array.isArray(item)) { bad(at, 'invalid_type', 'Each publication must be an object.'); return }
-    for (const key of Object.keys(item)) if (!['platform', 'status', 'published_date', 'published_time', 'url', 'distribution'].includes(key)) bad(`${at}.${key}`, 'unknown_field', 'Supported: platform, status, published_date, published_time, url, distribution.')
+    for (const key of Object.keys(item)) if (!['platform', 'status', 'published_date', 'published_time', 'url', 'distribution', 'account_id'].includes(key)) bad(`${at}.${key}`, 'unknown_field', 'Supported: platform, status, published_date, published_time, url, distribution, account_id.')
     if (!ids(PLATFORMS).includes(item.platform)) { bad(`${at}.platform`, 'invalid_value', `platform must be one of: ${ids(PLATFORMS).join(', ')}.`); return }
     if (!platforms.includes(item.platform)) { bad(`${at}.platform`, 'not_a_platform', `This idea isn't for ${item.platform}. Add it to platforms first (or in the same request).`); return }
     if (seen.has(item.platform)) { bad(`${at}.platform`, 'duplicate', 'Each platform can only be listed once.'); return }
@@ -164,20 +167,30 @@ export function checkPublications(raw, path, { platforms, today }) {
       else if (!allowed.includes(item.distribution)) bad(`${at}.distribution`, 'invalid_value', `distribution must be one of: ${allowed.join(', ')}, or null.`)
       else changes.distribution = item.distribution
     }
+    if ('account_id' in item) {
+      const network = accountPlatformFor(item.platform)
+      const account = accounts.find((one) => one.id === item.account_id)
+      if (!network) bad(`${at}.account_id`, 'not_applicable', `${item.platform} isn't posted from a social media account.`)
+      else if (item.account_id === null) changes.account = ''
+      else if (typeof item.account_id !== 'string' || !account) bad(`${at}.account_id`, 'unknown_account', 'No account with that id (GET /api/v1/accounts lists them).')
+      else if (account.platform !== network) bad(`${at}.account_id`, 'wrong_platform', `@${account.handle} is a ${accountPlatformLabel(account.platform)} account; ${item.platform} needs a ${accountPlatformLabel(network)} account.`)
+      else if (account.archived && current?.publications?.[item.platform]?.account !== account.id) bad(`${at}.account_id`, 'account_archived', `@${account.handle} is archived, so it can't be picked for a publication.`)
+      else changes.account = account.id
+    }
     if ('url' in item) {
       const url = typeof item.url === 'string' ? item.url.trim() : item.url
       if (url === null || url === '') changes.url = ''
       else if (!isUrl(url)) bad(`${at}.url`, 'invalid_url', `url must be a web address starting with https:// (at most ${URL_MAX} characters), or null.`)
       else changes.url = url
     }
-    if (!Object.keys(changes).length && !errors.length) bad(at, 'nothing_to_change', 'Send status, published_date, published_time, url or distribution to change.')
+    if (!Object.keys(changes).length && !errors.length) bad(at, 'nothing_to_change', 'Send status, published_date, published_time, url, distribution or account_id to change.')
     value.push({ platform: item.platform, changes })
   })
   return errors.length ? { errors } : { value }
 }
 
-/** One idea's publications as the API returns them. */
-export const publicationsOut = (card) => publicationsOf(card).map((item) => ({
+/** One idea's publications as the API returns them. accounts: the account cards, for each linked account's handle. */
+export const publicationsOut = (card, accounts = []) => publicationsOf(card).map((item) => ({
   platform: item.platform,
   status: item.status,
   published_date: item.status === 'posted' ? item.date || null : null,
@@ -185,6 +198,8 @@ export const publicationsOut = (card) => publicationsOf(card).map((item) => ({
   published_time: item.status === 'posted' && item.date ? item.time || null : null,
   url: item.url || null,
   ...(item.platform === DISTRIBUTION_PLATFORM && { distribution: item.distribution || null }),
+  // The social media account it goes out on (not for the blog). null: not linked to one yet.
+  ...(accountPlatformFor(item.platform) && { account_id: item.account || null, account_handle: accounts.find((one) => one.id === item.account)?.handle || null }),
   // false: the date was carried over from the target post date and hasn't been confirmed.
   date_verified: item.status === 'posted' && item.date ? item.verified : null,
 }))
@@ -234,7 +249,7 @@ export function summary(row, fields = SUMMARY_FIELDS) {
 }
 
 /** The whole idea, grouped the way the idea page shows it. fields: only these (by API name), if given. */
-export function detail(row, seriesNames, fields = null) {
+export function detail(row, seriesNames, fields = null, accounts = []) {
   const { card } = row
   const out = { id: card.id, ref: row.ref, rank: row.position ?? null, version: row.version, created_at: row.createdAt, updated_at: row.updatedAt }
   for (const group of GROUPS) {
@@ -245,7 +260,7 @@ export function detail(row, seriesNames, fields = null) {
       if (field.name === 'series_id') part.series = card.seriesId ? { id: card.seriesId, name: seriesNames[card.seriesId] || null } : null
       else if (field.name === 'publications') {
         // Each with how many performance snapshots it has (GET /api/v1/content-ideas/{id}/analytics has them).
-        part.publications = publicationsOut(card).map((item) => ({ ...item, analytics_snapshots: snapshotCount(card, item.platform) }))
+        part.publications = publicationsOut(card, accounts).map((item) => ({ ...item, analytics_snapshots: snapshotCount(card, item.platform) }))
         part.publication_status = ideaPublicationStatus(card)
         // The blog article linked to this idea on the website's Blog Articles page (read-only here).
         part.blog_article = card.article ? { slug: card.article, url: articleUrl(card.article) } : null

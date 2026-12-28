@@ -3,7 +3,7 @@
   "info": {
     "title": "Content Studio API",
     "version": "1.0.0",
-    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas.\n\nAn idea can be for any number of platforms (platforms: a list of ids, e.g. [\"tiktok\", \"blog\"]); it is still one idea with one phase, post date, caption, script and shot list. The older single \"platform\" field is still accepted on writes (deprecated) and never removes a platform.\n\nEach platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.\n\nPerformance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea's other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Several snapshots across ideas can be recorded together with POST /api/v1/analytics/snapshots (one preview and approval, all or nothing). Deleting a snapshot is done on the website.\n\nBlog articles (the stories themselves, in the site repo) are listed read-only by GET /api/v1/blog-articles: status (draft, scheduled, published), dates, what blocks a draft, and the linked idea. Publishing or scheduling an article is done on the website.\n\nBlog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata)."
+    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas.\n\nAn idea can be for any number of platforms (platforms: a list of ids, e.g. [\"tiktok\", \"blog\"]); it is still one idea with one phase, post date, caption, script and shot list. The older single \"platform\" field is still accepted on writes (deprecated) and never removes a platform.\n\nEach platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.\n\nPerformance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea's other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Several snapshots across ideas can be recorded together with POST /api/v1/analytics/snapshots (one preview and approval, all or nothing). Deleting a snapshot is done on the website.\n\nAccount analytics (GET/POST /api/v1/accounts/{id}/snapshots, PATCH .../snapshots/{snapshot_id}): snapshots of a whole account (total followers as of the capture time; followers gained and lost, views, reach and engagement for a reporting period), kept as history separately from each post’s analytics. Metrics differ by platform. Account numbers are never the sum of posts’ numbers.\n\nSocial media accounts (GET/POST /api/v1/accounts, GET/PATCH /api/v1/accounts/{id}): each publication on Instagram, TikTok or YouTube can be linked to the account it goes out on (publications[].account_id), by the account’s permanent id. When exactly one active account fits a platform, a newly added platform is linked to it on its own; with several, pick one. Existing publications are never linked without approval. Accounts are archived, never deleted.\n\nBlog articles (the stories themselves, in the site repo) are listed read-only by GET /api/v1/blog-articles: status (draft, scheduled, published), dates, what blocks a draft, and the linked idea. Publishing or scheduling an article is done on the website.\n\nBlog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata)."
   },
   "servers": [
     {
@@ -174,6 +174,15 @@
             "in": "query",
             "required": false,
             "description": "A series id, or \"none\" for ideas without a series.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account_id",
+            "in": "query",
+            "required": false,
+            "description": "An account id (GET /api/v1/accounts): ideas with at least one publication linked to that account.",
             "schema": {
               "type": "string"
             }
@@ -536,6 +545,13 @@
                                 null
                               ],
                               "description": "ig-reel only: regular, trial-only (shown to non-followers only) or trial-shared (a trial reel later shared to everyone). null clears it."
+                            },
+                            "account_id": {
+                              "type": [
+                                "string",
+                                "null"
+                              ],
+                              "description": "The social media account it goes out on (an id from GET /api/v1/accounts), on the right platform: an Instagram account for ig-reel and ig-post, TikTok for tiktok, YouTube for yt-short and yt-long. Not for blog. Archived accounts can’t be picked. null unlinks it."
                             }
                           }
                         },
@@ -850,6 +866,13 @@
                                       null
                                     ],
                                     "description": "ig-reel only: regular, trial-only (shown to non-followers only) or trial-shared (a trial reel later shared to everyone). null clears it."
+                                  },
+                                  "account_id": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ],
+                                    "description": "The social media account it goes out on (an id from GET /api/v1/accounts), on the right platform: an Instagram account for ig-reel and ig-post, TikTok for tiktok, YouTube for yt-short and yt-long. Not for blog. Archived accounts can’t be picked. null unlinks it."
                                   }
                                 }
                               },
@@ -1417,6 +1440,13 @@
                             null
                           ],
                           "description": "ig-reel only: regular, trial-only (shown to non-followers only) or trial-shared (a trial reel later shared to everyone). null clears it."
+                        },
+                        "account_id": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "The social media account it goes out on (an id from GET /api/v1/accounts), on the right platform: an Instagram account for ig-reel and ig-post, TikTok for tiktok, YouTube for yt-short and yt-long. Not for blog. Archived accounts can’t be picked. null unlinks it."
                         }
                       }
                     },
@@ -2745,6 +2775,3809 @@
         }
       }
     },
+    "/api/v1/accounts": {
+      "get": {
+        "operationId": "listAccounts",
+        "summary": "Your social media accounts (Instagram, TikTok, YouTube), active first.",
+        "parameters": [
+          {
+            "name": "platform",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated: instagram, tiktok, youtube.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated: active, archived. Default: both.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createAccount",
+        "summary": "Add a social media account. Preview first, then commit. The first account on a platform can also take over that platform’s existing unlinked publications (link_existing_publications: true; the preview lists each).",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Required when committing. Retrying with the same key and body returns the first result instead of creating again; the same key with a different body is a 409.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "platform",
+                  "handle"
+                ],
+                "properties": {
+                  "platform": {
+                    "type": "string",
+                    "enum": [
+                      "instagram",
+                      "tiktok",
+                      "youtube"
+                    ]
+                  },
+                  "handle": {
+                    "type": "string",
+                    "maxLength": 51,
+                    "description": "With or without the @. Letters, numbers, dots, underscores, hyphens. Must be new on this platform (ignoring case)."
+                  },
+                  "display_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 80
+                  },
+                  "profile_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 300
+                  },
+                  "link_existing_publications": {
+                    "type": "boolean",
+                    "description": "Only for the first account on its platform: also link every publication on that platform that has no account yet. Nothing is linked unless this is true and the person approves the listed links."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "commit"
+                    ],
+                    "default": "preview",
+                    "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                  },
+                  "preview_token": {
+                    "type": "string",
+                    "description": "From the preview. Required to commit."
+                  },
+                  "user_approved": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "Required to commit. Send it only after the person approved the preview."
+                  },
+                  "exclude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "change_id values from the preview to leave out when committing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AccountCreatePreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AccountCreateCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountCreateCommit"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The account id (from GET /api/v1/accounts).",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getAccount",
+        "summary": "One account, with every publication linked to it.",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Account"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateAccount",
+        "summary": "Edit an account’s handle, display name or profile link, or archive/restore it. The platform can’t change. Linked publications stay linked. Preview first, then commit.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Optional when committing: a retry with the same key returns the first result.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "expected_version"
+                ],
+                "properties": {
+                  "expected_version": {
+                    "type": "integer"
+                  },
+                  "handle": {
+                    "type": "string",
+                    "maxLength": 51
+                  },
+                  "display_name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 80
+                  },
+                  "profile_url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 300
+                  },
+                  "archived": {
+                    "type": "boolean",
+                    "description": "true archives it (history kept; can’t be picked for new publications), false restores it."
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "commit"
+                    ],
+                    "default": "preview",
+                    "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                  },
+                  "preview_token": {
+                    "type": "string",
+                    "description": "From the preview. Required to commit."
+                  },
+                  "user_approved": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "Required to commit. Send it only after the person approved the preview."
+                  },
+                  "exclude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "change_id values from the preview to leave out when committing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AccountUpdatePreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AccountUpdateCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{id}/snapshots": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The account id.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getAccountAnalytics",
+        "summary": "An account’s analytics snapshots (followers, views, reach...), latest capture first, and which metrics its platform has.",
+        "parameters": [
+          {
+            "name": "captured_from",
+            "in": "query",
+            "required": false,
+            "description": "Only snapshots captured on or after this date.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "captured_to",
+            "in": "query",
+            "required": false,
+            "description": "Only snapshots captured on or before this date.",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountAnalytics"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      },
+      "post": {
+        "operationId": "recordAccountSnapshot",
+        "summary": "Record an account analytics snapshot. Preview first, then commit. Never replaces another snapshot.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Required when committing. Retrying with the same key and body returns the first result instead of creating again; the same key with a different body is a 409.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "captured_at"
+                ],
+                "properties": {
+                  "captured_at": {
+                    "type": "string",
+                    "description": "When the numbers were read (for a screenshot, when it was taken): studio time like 2026-12-28T09:30, or a timestamp with Z or an offset. Not in the future."
+                  },
+                  "period_start": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "First day of the reporting period, e.g. the app’s “Last 7 days”. Needed (with period_end) for any metric other than followers."
+                  },
+                  "period_end": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "Last day of the period; not after the capture date."
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "manual",
+                      "screenshot"
+                    ]
+                  },
+                  "metrics": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Only metrics the account’s platform has (see available_metrics). Leave out or send null for not recorded; never send 0 for unknown.",
+                    "properties": {
+                      "followers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Total followers (total as of captured_at). Platforms: instagram, tiktok."
+                      },
+                      "net_followers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "description": "Net followers (can be below zero). Platforms: tiktok."
+                      },
+                      "followers_gained": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Followers gained. Platforms: instagram."
+                      },
+                      "followers_lost": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Followers lost. Platforms: instagram."
+                      },
+                      "views": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Views. Platforms: instagram, tiktok, youtube."
+                      },
+                      "accounts_reached": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Accounts reached. Platforms: instagram, tiktok."
+                      },
+                      "new_viewers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "New viewers. Platforms: tiktok."
+                      },
+                      "profile_visits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Profile visits. Platforms: instagram, tiktok."
+                      },
+                      "likes": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Likes. Platforms: tiktok, youtube."
+                      },
+                      "comments": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Comments. Platforms: tiktok."
+                      },
+                      "shares": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Shares. Platforms: tiktok, youtube."
+                      },
+                      "estimated_rewards_usd": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Est. rewards (USD), in US dollars. Platforms: tiktok."
+                      },
+                      "saves": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Saves. Platforms: ."
+                      },
+                      "reposts": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Reposts. Platforms: ."
+                      },
+                      "replies": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Replies. Platforms: ."
+                      },
+                      "watch_time_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Watch time, in seconds. Platforms: ."
+                      },
+                      "returning_viewers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Returning viewers. Platforms: ."
+                      },
+                      "external_link_clicks": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "External link clicks. Platforms: instagram (if shown)."
+                      }
+                    }
+                  },
+                  "breakdowns": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Audience and content splits the platform shows (see available_breakdowns). Percentages are of the whole and can’t add up to more than 100. null clears one (on a correction).",
+                    "properties": {
+                      "active_times": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ],
+                            "description": "The time zone the app says the times are in: \"+08:00\" for GMT+8."
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "description": "Most active times: days with a range, from (0-23) up to to (1-24; 24 = midnight). Ranges can’t overlap on the same day.",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "days",
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "days": {
+                                  "type": "array",
+                                  "minItems": 1,
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "mon",
+                                      "tue",
+                                      "wed",
+                                      "thu",
+                                      "fri",
+                                      "sat",
+                                      "sun"
+                                    ]
+                                  }
+                                },
+                                "from": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 23
+                                },
+                                "to": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 24
+                                }
+                              }
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "description": "Optional histogram: for each day, 8 bars (12a, 3a, 6a, 9a, 12p, 3p, 6p, 9p), each as % of the tallest bar (0-100) or null.",
+                            "additionalProperties": false,
+                            "properties": {
+                              "mon": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "tue": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "wed": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "thu": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "fri": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "sat": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "sun": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "top_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top countries, most first. Platforms: instagram, youtube.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "top_cities": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top cities, most first. Platforms: instagram.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "top_languages": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top languages, most first. Platforms: .",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "age_ranges": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Age ranges: percent per option. Platforms: instagram, youtube.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "13-17": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55-64": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "65+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Gender: percent per option. Platforms: instagram, youtube.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "views_by_content_type": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Views by content type. Instagram: view counts per content type split into followers and non_followers, e.g. { \"reels\": { \"followers\": 1200, \"non_followers\": 8400 } }. YouTube: percent of views per content type. Platforms: instagram.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "reels": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "stories": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "posts": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "videos": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "live": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "shorts": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "interactions_by_content_type": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Interactions by content type: a count of each interaction for each content type, e.g. { \"reels\": { \"likes\": 1200, \"comments\": 40 } }. Platforms: instagram.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "reels": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "stories": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "posts": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "videos": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "live": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "traffic_sources": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Traffic sources: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "for_you": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "search": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "profile": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "following": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "sound": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "search_queries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Search queries, most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "viewer_gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Viewer gender: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "viewer_age": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Viewer age: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "viewer_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Viewer locations (countries), most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "viewer_active_times": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "When viewers are most active (last 7 days): TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ]
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                },
+                                "to": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                }
+                              }
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "minItems": 24,
+                            "maxItems": 24,
+                            "items": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "follower_gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Follower gender: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "follower_age": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Follower age: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "follower_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Follower locations (countries), most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "follower_active_times": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "When followers are most active: TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ]
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                },
+                                "to": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                }
+                              }
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "minItems": 24,
+                            "maxItems": 24,
+                            "items": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "notes": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 2000
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "commit"
+                    ],
+                    "default": "preview",
+                    "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                  },
+                  "preview_token": {
+                    "type": "string",
+                    "description": "From the preview. Required to commit."
+                  },
+                  "user_approved": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "Required to commit. Send it only after the person approved the preview."
+                  },
+                  "exclude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "change_id values from the preview to leave out when committing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AccountSnapshotPreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AccountSnapshotCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSnapshotCommit"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
+    "/api/v1/accounts/{id}/snapshots/{snapshot_id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The account id.",
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "name": "snapshot_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "correctAccountSnapshot",
+        "summary": "Correct an account snapshot (it keeps its id, so nothing is duplicated). Only what is sent changes; a metric set to null is cleared. Preview first, then commit.",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "Optional when committing: a retry with the same key returns the first result.",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "captured_at": {
+                    "type": "string",
+                    "description": "When the numbers were read (for a screenshot, when it was taken): studio time like 2026-12-28T09:30, or a timestamp with Z or an offset. Not in the future."
+                  },
+                  "period_start": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "First day of the reporting period, e.g. the app’s “Last 7 days”. Needed (with period_end) for any metric other than followers."
+                  },
+                  "period_end": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date",
+                    "description": "Last day of the period; not after the capture date."
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "manual",
+                      "screenshot"
+                    ]
+                  },
+                  "metrics": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Only metrics the account’s platform has (see available_metrics). Leave out or send null for not recorded; never send 0 for unknown.",
+                    "properties": {
+                      "followers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Total followers (total as of captured_at). Platforms: instagram, tiktok."
+                      },
+                      "net_followers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "description": "Net followers (can be below zero). Platforms: tiktok."
+                      },
+                      "followers_gained": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Followers gained. Platforms: instagram."
+                      },
+                      "followers_lost": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Followers lost. Platforms: instagram."
+                      },
+                      "views": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Views. Platforms: instagram, tiktok, youtube."
+                      },
+                      "accounts_reached": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Accounts reached. Platforms: instagram, tiktok."
+                      },
+                      "new_viewers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "New viewers. Platforms: tiktok."
+                      },
+                      "profile_visits": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Profile visits. Platforms: instagram, tiktok."
+                      },
+                      "likes": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Likes. Platforms: tiktok, youtube."
+                      },
+                      "comments": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Comments. Platforms: tiktok."
+                      },
+                      "shares": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Shares. Platforms: tiktok, youtube."
+                      },
+                      "estimated_rewards_usd": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Est. rewards (USD), in US dollars. Platforms: tiktok."
+                      },
+                      "saves": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Saves. Platforms: ."
+                      },
+                      "reposts": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Reposts. Platforms: ."
+                      },
+                      "replies": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Replies. Platforms: ."
+                      },
+                      "watch_time_seconds": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Watch time, in seconds. Platforms: ."
+                      },
+                      "returning_viewers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Returning viewers. Platforms: ."
+                      },
+                      "external_link_clicks": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "External link clicks. Platforms: instagram (if shown)."
+                      }
+                    }
+                  },
+                  "breakdowns": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Audience and content splits the platform shows (see available_breakdowns). Percentages are of the whole and can’t add up to more than 100. null clears one (on a correction).",
+                    "properties": {
+                      "active_times": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ],
+                            "description": "The time zone the app says the times are in: \"+08:00\" for GMT+8."
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "description": "Most active times: days with a range, from (0-23) up to to (1-24; 24 = midnight). Ranges can’t overlap on the same day.",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "days",
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "days": {
+                                  "type": "array",
+                                  "minItems": 1,
+                                  "items": {
+                                    "type": "string",
+                                    "enum": [
+                                      "mon",
+                                      "tue",
+                                      "wed",
+                                      "thu",
+                                      "fri",
+                                      "sat",
+                                      "sun"
+                                    ]
+                                  }
+                                },
+                                "from": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 23
+                                },
+                                "to": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "maximum": 24
+                                }
+                              }
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "description": "Optional histogram: for each day, 8 bars (12a, 3a, 6a, 9a, 12p, 3p, 6p, 9p), each as % of the tallest bar (0-100) or null.",
+                            "additionalProperties": false,
+                            "properties": {
+                              "mon": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "tue": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "wed": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "thu": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "fri": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "sat": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "sun": {
+                                "type": [
+                                  "array",
+                                  "null"
+                                ],
+                                "minItems": 8,
+                                "maxItems": 8,
+                                "items": {
+                                  "type": [
+                                    "number",
+                                    "null"
+                                  ],
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "top_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top countries, most first. Platforms: instagram, youtube.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "top_cities": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top cities, most first. Platforms: instagram.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "top_languages": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top languages, most first. Platforms: .",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "age_ranges": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Age ranges: percent per option. Platforms: instagram, youtube.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "13-17": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55-64": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "65+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Gender: percent per option. Platforms: instagram, youtube.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "views_by_content_type": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Views by content type. Instagram: view counts per content type split into followers and non_followers, e.g. { \"reels\": { \"followers\": 1200, \"non_followers\": 8400 } }. YouTube: percent of views per content type. Platforms: instagram.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "reels": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "stories": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "posts": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "videos": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "live": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "shorts": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 100
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": {
+                                  "followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  },
+                                  "non_followers": {
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "minimum": 0
+                                  }
+                                }
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "interactions_by_content_type": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Interactions by content type: a count of each interaction for each content type, e.g. { \"reels\": { \"likes\": 1200, \"comments\": 40 } }. Platforms: instagram.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "reels": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "stories": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "posts": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "videos": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "live": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "traffic_sources": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Traffic sources: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "for_you": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "search": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "profile": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "following": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "sound": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "search_queries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Search queries, most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "viewer_gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Viewer gender: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "viewer_age": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Viewer age: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "viewer_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Viewer locations (countries), most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "viewer_active_times": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "When viewers are most active (last 7 days): TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ]
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                },
+                                "to": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                }
+                              }
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "minItems": 24,
+                            "maxItems": 24,
+                            "items": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "follower_gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Follower gender: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "follower_age": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Follower age: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "follower_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Follower locations (countries), most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "follower_active_times": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "When followers are most active: TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ]
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                },
+                                "to": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                }
+                              }
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "minItems": 24,
+                            "maxItems": 24,
+                            "items": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "notes": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 2000
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "commit"
+                    ],
+                    "default": "preview",
+                    "description": "preview (default) changes nothing; commit applies a previewed, approved request."
+                  },
+                  "preview_token": {
+                    "type": "string",
+                    "description": "From the preview. Required to commit."
+                  },
+                  "user_approved": {
+                    "type": "boolean",
+                    "const": true,
+                    "description": "Required to commit. Send it only after the person approved the preview."
+                  },
+                  "exclude": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "change_id values from the preview to leave out when committing."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/AccountSnapshotPreview"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AccountSnapshotCommit"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
     "/api/v1/blog-articles": {
       "get": {
         "operationId": "listBlogArticles",
@@ -2976,7 +6809,7 @@
         }
       },
       "E404": {
-        "description": "No such idea.",
+        "description": "No such idea or account.",
         "content": {
           "application/json": {
             "schema": {
@@ -2986,7 +6819,7 @@
         }
       },
       "E409": {
-        "description": "Duplicate, version, idempotency or analytics conflict (analytics_conflict, analytics_not_allowed, duplicate_snapshot, batch_refused).",
+        "description": "Duplicate, version, idempotency or analytics conflict (analytics_conflict, analytics_not_allowed, duplicate_snapshot, batch_refused, duplicate_account).",
         "content": {
           "application/json": {
             "schema": {
@@ -3603,6 +7436,20 @@
                       ],
                       "description": "ig-reel only: how the reel was distributed."
                     },
+                    "account_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Not for blog: the account it goes out on, or null if not linked yet."
+                    },
+                    "account_handle": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "That account’s handle (without @), for showing. Use account_id to refer to it: handles can change."
+                    },
                     "date_verified": {
                       "type": [
                         "boolean",
@@ -4047,6 +7894,13 @@
                     }
                   }
                 },
+                "accounts": {
+                  "type": "array",
+                  "description": "The accounts its publications will be linked to (set on their own when exactly one account fits a platform).",
+                  "items": {
+                    "$ref": "#/components/schemas/LinkedAccount"
+                  }
+                },
                 "possible_duplicates": {
                   "type": "array",
                   "items": {
@@ -4215,6 +8069,24 @@
                 },
                 "items": {
                   "type": "array"
+                }
+              }
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
                 }
               }
             }
@@ -5697,6 +9569,794 @@
             "items": {
               "type": "string"
             }
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "LinkedAccount": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platform",
+          "account_id",
+          "account_handle"
+        ],
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "tiktok",
+              "ig-reel",
+              "ig-post",
+              "yt-short",
+              "yt-long",
+              "blog"
+            ]
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "account_handle": {
+            "type": "string"
+          }
+        }
+      },
+      "Account": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "platform",
+          "handle",
+          "display_name",
+          "profile_url",
+          "status",
+          "archived_at",
+          "linked_publications",
+          "snapshot_count",
+          "last_captured_at",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Permanent: publications point to this, so a handle change keeps them linked."
+          },
+          "platform": {
+            "type": "string",
+            "enum": [
+              "instagram",
+              "tiktok",
+              "youtube"
+            ],
+            "description": "instagram (covers ig-reel and ig-post), tiktok, or youtube (covers yt-short and yt-long)."
+          },
+          "handle": {
+            "type": "string",
+            "description": "Without the @."
+          },
+          "display_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "archived"
+            ],
+            "description": "archived: history kept, but it can’t be picked for new publications."
+          },
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linked_publications": {
+            "type": "integer",
+            "description": "How many publications are linked to it."
+          },
+          "snapshot_count": {
+            "type": "integer",
+            "description": "How many account analytics snapshots it has (GET /api/v1/accounts/{id}/snapshots)."
+          },
+          "last_captured_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When its latest snapshot was captured (studio time)."
+          },
+          "version": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publications": {
+            "type": "array",
+            "description": "GET /api/v1/accounts/{id} only: each publication linked to it.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "idea_id",
+                "ref",
+                "title",
+                "platform",
+                "status",
+                "published_date"
+              ],
+              "properties": {
+                "idea_id": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "tiktok",
+                    "ig-reel",
+                    "ig-post",
+                    "yt-short",
+                    "yt-long",
+                    "blog"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "not-posted",
+                    "scheduled",
+                    "posted"
+                  ]
+                },
+                "published_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AccountSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "captured_at",
+          "period_start",
+          "period_end",
+          "period_days",
+          "source",
+          "metrics",
+          "breakdowns",
+          "notes",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "captured_at": {
+            "type": "string",
+            "description": "When the numbers were read (studio time, YYYY-MM-DDTHH:MM)."
+          },
+          "period_start": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "First day of the reporting period (included)."
+          },
+          "period_end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Last day of the reporting period (included)."
+          },
+          "period_days": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "screenshot"
+            ]
+          },
+          "metrics": {
+            "type": "object",
+            "description": "Every metric the account’s platform has; null = not recorded (never zero). followers is the total as of captured_at; the others cover the period.",
+            "additionalProperties": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "breakdowns": {
+            "type": "object",
+            "description": "Every card the platform shows; null = not recorded.",
+            "additionalProperties": true
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "AccountAnalytics": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "account_id",
+          "platform",
+          "handle",
+          "version",
+          "timezone",
+          "available_metrics",
+          "available_breakdowns",
+          "snapshot_count",
+          "snapshots"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "available_metrics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "label",
+                "unit",
+                "point_in_time",
+                "availability"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "unit": {
+                  "type": "string",
+                  "enum": [
+                    "count",
+                    "seconds",
+                    "signed_count",
+                    "usd"
+                  ]
+                },
+                "point_in_time": {
+                  "type": "boolean"
+                },
+                "availability": {
+                  "type": "string",
+                  "enum": [
+                    "always",
+                    "sometimes"
+                  ],
+                  "description": "sometimes: the app only shows it for some accounts or periods."
+                }
+              }
+            }
+          },
+          "available_breakdowns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "label",
+                "kind",
+                "availability"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "shares",
+                    "ranked",
+                    "times",
+                    "matrix",
+                    "clock"
+                  ]
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "columns": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "availability": {
+                  "type": "string",
+                  "enum": [
+                    "always",
+                    "sometimes"
+                  ]
+                }
+              }
+            }
+          },
+          "snapshot_count": {
+            "type": "integer",
+            "description": "All snapshots, before any captured_from/captured_to filter."
+          },
+          "snapshots": {
+            "type": "array",
+            "description": "Latest capture first. Each is a separate reading: compare them, never add them up (periods may overlap).",
+            "items": {
+              "$ref": "#/components/schemas/AccountSnapshot"
+            }
+          }
+        }
+      },
+      "AccountSnapshotPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "account_id"
+        ],
+        "properties": {
+          "mode": {
+            "const": "preview"
+          },
+          "preview_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "snapshot_id": {
+            "type": "string"
+          },
+          "proposed": {
+            "$ref": "#/components/schemas/AccountSnapshot"
+          },
+          "existing_snapshots": {
+            "type": "integer"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "field",
+                "current",
+                "proposed"
+              ],
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "current": {},
+                "proposed": {}
+              }
+            }
+          },
+          "message": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string"
+          }
+        }
+      },
+      "AccountSnapshotCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "account_id",
+          "version",
+          "snapshot"
+        ],
+        "properties": {
+          "mode": {
+            "const": "commit"
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/AccountSnapshot"
+          },
+          "changed_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "unchanged": {
+            "type": "boolean"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AccountList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Account"
+            }
+          }
+        }
+      },
+      "AccountCreatePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "preview_token",
+          "expires_at",
+          "account",
+          "first_for_platform",
+          "links",
+          "next_step"
+        ],
+        "properties": {
+          "mode": {
+            "const": "preview"
+          },
+          "preview_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "next_step": {
+            "type": "string"
+          },
+          "account": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "platform",
+              "handle",
+              "display_name",
+              "profile_url"
+            ],
+            "properties": {
+              "platform": {
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "profile_url": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "first_for_platform": {
+            "type": "boolean"
+          },
+          "links": {
+            "type": "array",
+            "description": "With link_existing_publications: each existing publication that would be linked to the new account.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "change_id",
+                "idea_id",
+                "ref",
+                "title",
+                "platform"
+              ],
+              "properties": {
+                "change_id": {
+                  "type": "string"
+                },
+                "idea_id": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string",
+                  "enum": [
+                    "tiktok",
+                    "ig-reel",
+                    "ig-post",
+                    "yt-short",
+                    "yt-long",
+                    "blog"
+                  ]
+                }
+              }
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AccountCreateCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "account",
+          "linked_ideas"
+        ],
+        "properties": {
+          "mode": {
+            "const": "commit"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "excluded": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "account": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "version",
+              "created_at"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer"
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "platform": {
+                "type": "string"
+              },
+              "handle": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            }
+          },
+          "linked_ideas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "ref",
+                "version",
+                "fields"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "version": {
+                  "type": "integer"
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "AccountUpdatePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "id",
+          "version",
+          "changes"
+        ],
+        "properties": {
+          "mode": {
+            "const": "preview"
+          },
+          "preview_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            }
+          },
+          "message": {
+            "type": "string"
+          },
+          "next_step": {
+            "type": "string"
+          }
+        }
+      },
+      "AccountUpdateCommit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "id",
+          "changed_fields",
+          "updated_at",
+          "version"
+        ],
+        "properties": {
+          "mode": {
+            "const": "commit"
+          },
+          "id": {
+            "type": "string"
+          },
+          "changed_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer"
           },
           "replayed": {
             "type": "boolean"

@@ -22,6 +22,13 @@ create and develop them. Content Studio stays the single source of truth: the AP
 | POST | `/backlog/rank` | Move one or more ideas to positions in the backlog (preview the new order, then commit) |
 | POST | `/analytics/snapshots` | Record several snapshots across ideas at once (one preview and approval, all or nothing) |
 | GET | `/content-metadata` | Allowed values, limits, your series and the destinations you've used |
+| GET | `/accounts` | Your social media accounts (Instagram, TikTok, YouTube); filter by `platform`, `status` |
+| POST | `/accounts` | Add an account (preview, then commit); the first on a platform can take over its existing publications |
+| GET | `/accounts/{id}` | One account, with every publication linked to it |
+| PATCH | `/accounts/{id}` | Edit the handle, display name or profile link, or archive/restore (preview, then commit) |
+| GET | `/accounts/{id}/snapshots` | An account's analytics snapshots (latest first) and which metrics its platform has |
+| POST | `/accounts/{id}/snapshots` | Record an account snapshot (preview, then commit) |
+| PATCH | `/accounts/{id}/snapshots/{snapshot_id}` | Correct an account snapshot (preview, then commit) |
 | GET | `/blog-articles` | Blog stories (draft, scheduled, published) with dates, what blocks a draft and the linked idea |
 | POST | `/series` | Create a series, or get the existing one with that name (preview, then commit) |
 
@@ -136,6 +143,28 @@ Content-Type: application/json
   with different scopes. New optional metrics: `retention_3s_percent`, `completion_rate_percent`, `link_clicks`. New
   calculated rates: `engagement_rate_by_reach` and `utility_actions_per_1000`; each rate now has `value` and `unit`
   (`percent` or `per_1000_views`), and `value_percent` stays for percentages.
+- Accounts (Dec 28): each Instagram, TikTok or YouTube publication can be linked to the account it goes out on with
+  `publications[].account_id` (an id from `GET /accounts`; Instagram accounts cover `ig-reel` and `ig-post`, YouTube
+  covers `yt-short` and `yt-long`; the blog has none). Full ideas return `account_id` and `account_handle` per
+  publication. A platform added to an idea is linked on its own when exactly one active account fits; with several,
+  previews warn `account_needed` and you pick one. Existing publications are only linked with approval: per idea, or
+  all at once when adding the first account on a platform (`link_existing_publications: true`; the preview lists each
+  link). Handles are unique per platform, ignoring case (409 `duplicate_account`). Links use the account id, so a
+  handle change keeps them. Archived accounts keep their history but can't be picked. Filter ideas with
+  `GET /content-ideas?account_id=...`. Needs `supabase/studio-accounts.sql` run once.
+- Account analytics (Dec 28): `POST /accounts/{id}/snapshots` with `captured_at` (when the numbers were read),
+  `period_start`/`period_end` (the reporting period, e.g. the app's last 7 days; needed for anything but `followers`),
+  `source` and `metrics`. `followers` is the total as of the capture time; the others (`followers_gained`,
+  `followers_lost`, `views`, `accounts_reached`, `profile_visits`, `likes`, `comments`, `shares`, `saves`,
+  `watch_time_seconds`, `returning_viewers`, `external_link_clicks`) cover the period. Each platform has its own set
+  (`available_metrics` in the GET). Unknown stays null, never 0. Snapshots are kept as history; a correction (PATCH)
+  keeps the same id. Same capture time twice is 409 `duplicate_snapshot`. Never add snapshots up: periods can overlap.
+  `breakdowns` holds the audience and content cards each platform shows (`available_breakdowns` in the GET):
+  `active_times` (rows of `days` with their busiest `hours`, each day in one row), `top_countries` and `top_cities`
+  (`[{ name, percent }]`, real places only; cities as "City, Country"), `top_languages`, `age_ranges` and `gender`
+  (percent per option), `views_by_content_type` (percent per content type), and on Instagram
+  `interactions_by_content_type` (counts: `{ "reels": { "likes": 1200, "comments": 40 } }`). Instagram's likes,
+  comments, shares, reposts and replies go there, not in `metrics`.
 - Blog articles (Dec 28): `GET /blog-articles` lists every story in the site repo, unpublished first, with `status`
   (`draft`, `scheduled`, `published`), `date`, `publish_at` (scheduled time, studio time), `needs_fact_check`, `ready`,
   `blocking` (what still stops a draft), `url` once live, and `linked_idea`. Filter with `?status=draft,scheduled`.
