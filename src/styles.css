@@ -974,3 +974,18 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .snapshot-dialog .card-input-grid { grid-template-columns: repeat(auto-fill, minmax(min(110px, 100%), 1fr)); }
 .snapshot-dialog input, .snapshot-dialog select, .snapshot-dialog textarea { box-sizing: border-box; max-width: 100%; }
 .matrix-row legend { float: none; }
+/* Platforms whose snapshot view has sections (TikTok: Overview, Viewers, Followers). */
+.snapshot-section { display: flex; flex-direction: column; gap: 14px; padding-top: 16px; border-top: 2px solid var(--border-light); }
+.snapshot-section h3 { margin: 0; font-size: 20px; }
+.snapshot-view-section { display: flex; flex-direction: column; gap: 10px; }
+.snapshot-section-title { margin: 6px 0 0; font-size: 16px; }
+.clock-range { grid-template-columns: repeat(2, minmax(0, 160px)) auto; align-items: end; }
+.histogram-input.hourly { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+@media (max-width: 640px) { .histogram-input.hourly { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.hour-chart { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 2px; align-items: end; margin-top: 6px; }
+.hour-col { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; }
+.hour-bar { display: flex; align-items: flex-end; width: 100%; height: 64px; border-radius: 3px; background: var(--white); overflow: hidden; }
+.hour-bar span { display: block; width: 100%; background: var(--coral); }
+.hour-bar span.peak { background: var(--coral-deep); }
+.hour-label { color: var(--muted-light); font-size: 12px; white-space: nowrap; }
+.hour-label { overflow: visible; }

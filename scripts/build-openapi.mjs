@@ -198,6 +198,17 @@ function breakdownSchema(card) {
     const cells = { type: ['object', 'null'], additionalProperties: false, properties: Object.fromEntries(INTERACTIONS.map((column) => [column.id, { type: ['integer', 'null'], minimum: 0 }])) }
     return { type: ['object', 'null'], description: `${card.label}: a count of each interaction for each content type, e.g. { "reels": { "likes": 1200, "comments": 40 } }. ${where}`, additionalProperties: false, properties: Object.fromEntries(card.options.map((option) => [option.id, cells])) }
   }
+  if (card.kind === 'clock') {
+    const quarter = { type: 'string', pattern: '^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$' }
+    return {
+      type: ['object', 'null'], additionalProperties: false, description: `${card.label}: TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to "24:00" = midnight), and optionally 24 hourly bars (% of the tallest). ${where}`,
+      properties: {
+        utc_offset: { type: ['string', 'null'], enum: [...UTC_OFFSETS, null] },
+        peaks: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['from', 'to'], properties: { from: quarter, to: quarter } } },
+        levels: { type: ['array', 'null'], minItems: 24, maxItems: 24, items: { type: ['number', 'null'], minimum: 0, maximum: 100 } },
+      },
+    }
+  }
   if (card.kind === 'ranked') {
     return { type: ['array', 'null'], maxItems: RANKED_MAX, description: `${card.label}, most first. ${where}`, items: { type: 'object', additionalProperties: false, required: ['name', 'percent'], properties: { name: { type: 'string', maxLength: RANKED_NAME_MAX }, percent: { type: ['number', 'null'], minimum: 0, maximum: 100 } } } }
   }
@@ -219,7 +230,10 @@ const ACCOUNT_SNAPSHOT_INPUT = {
   source: { type: 'string', enum: ACCOUNT_SOURCES.map((item) => item.id) },
   metrics: {
     type: 'object', additionalProperties: false, description: 'Only metrics the account’s platform has (see available_metrics). Leave out or send null for not recorded; never send 0 for unknown.',
-    properties: Object.fromEntries(ACCOUNT_METRICS.map((metric) => [metric.api, { type: [metric.unit === 'count' ? 'integer' : 'number', 'null'], minimum: 0, description: `${metric.label}${metric.pointInTime ? ' (total as of captured_at)' : ''}${metric.unit === 'seconds' ? ', in seconds' : ''}. Platforms: ${platformsOfMetric(metric)}.` }])),
+    properties: Object.fromEntries(ACCOUNT_METRICS.map((metric) => [metric.api, {
+      type: [['count', 'signed'].includes(metric.unit) ? 'integer' : 'number', 'null'], ...(metric.unit !== 'signed' && { minimum: 0 }),
+      description: `${metric.label}${metric.pointInTime ? ' (total as of captured_at)' : ''}${metric.unit === 'seconds' ? ', in seconds' : ''}${metric.unit === 'signed' ? ' (can be below zero)' : ''}${metric.unit === 'usd' ? ', in US dollars' : ''}. Platforms: ${platformsOfMetric(metric)}.`,
+    }])),
   },
   breakdowns: {
     type: 'object', additionalProperties: false, description: 'Audience and content splits the platform shows (see available_breakdowns). Percentages are of the whole and can’t add up to more than 100. null clears one (on a correction).',
@@ -704,10 +718,10 @@ export function buildSpec() {
           properties: {
             account_id: { type: 'string' }, platform: { type: 'string' }, handle: { type: 'string' }, version: { type: 'integer' }, timezone: { type: 'string' },
             available_metrics: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'label', 'unit', 'point_in_time', 'availability'], properties: {
-              name: { type: 'string' }, label: { type: 'string' }, unit: { type: 'string', enum: ['count', 'seconds'] }, point_in_time: { type: 'boolean' }, availability: { type: 'string', enum: ['always', 'sometimes'], description: 'sometimes: the app only shows it for some accounts or periods.' },
+              name: { type: 'string' }, label: { type: 'string' }, unit: { type: 'string', enum: ['count', 'seconds', 'signed_count', 'usd'] }, point_in_time: { type: 'boolean' }, availability: { type: 'string', enum: ['always', 'sometimes'], description: 'sometimes: the app only shows it for some accounts or periods.' },
             } } },
             available_breakdowns: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'label', 'kind', 'availability'], properties: {
-              name: { type: 'string' }, label: { type: 'string' }, kind: { type: 'string', enum: ['shares', 'ranked', 'times', 'matrix'] }, options: { type: 'array', items: { type: 'string' } }, columns: { type: 'array', items: { type: 'string' } }, availability: { type: 'string', enum: ['always', 'sometimes'] },
+              name: { type: 'string' }, label: { type: 'string' }, kind: { type: 'string', enum: ['shares', 'ranked', 'times', 'matrix', 'clock'] }, options: { type: 'array', items: { type: 'string' } }, columns: { type: 'array', items: { type: 'string' } }, availability: { type: 'string', enum: ['always', 'sometimes'] },
             } } },
             snapshot_count: { type: 'integer', description: 'All snapshots, before any captured_from/captured_to filter.' },
             snapshots: { type: 'array', description: 'Latest capture first. Each is a separate reading: compare them, never add them up (periods may overlap).', items: ref('AccountSnapshot') },

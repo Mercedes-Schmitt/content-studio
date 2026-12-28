@@ -15,7 +15,7 @@ const codes = (problems) => problems.map((item) => item.code)
 test('each platform has its own metrics and labels', () => {
   assert.deepEqual(metricsFor('youtube').map((m) => m.key), ['followers', 'followersGained', 'followersLost', 'views', 'reach', 'likes', 'comments', 'shares', 'watchTime', 'returningViewers', 'linkClicks'])
   assert.ok(metricsFor('instagram').some((m) => m.key === 'saves' && m.availability === 'legacy')) // by content type now
-  assert.ok(metricsFor('tiktok').some((m) => m.key === 'saves' && m.availability === 'maybe'))
+  assert.ok(metricsFor('tiktok').some((m) => m.key === 'saves' && m.availability === 'legacy')) // TikTok's overview doesn't show saves
   assert.ok(!metricsFor('youtube').some((m) => m.key === 'profileVisits'))
   assert.equal(metricsFor('youtube')[0].label, 'Total subscribers')
   assert.equal(metricsFor('instagram')[0].label, 'Total followers')
@@ -89,15 +89,15 @@ test('Instagram interactions are asked for per content type, not as account tota
   for (const key of ['likes', 'comments', 'shares', 'reposts', 'replies']) assert.ok(!asked('instagram').includes(key), `${key} isn't asked for on Instagram`)
   assert.ok(!asked('instagram').includes('saves')) // by content type too
   assert.ok(asked('instagram', { likes: 40 }).includes('likes')) // a snapshot that has it can still be corrected
-  assert.ok(asked('tiktok').includes('likes') && asked('tiktok').includes('reposts'))
+  assert.ok(asked('tiktok').includes('likes') && !asked('tiktok').includes('reposts'))
   const [kept] = cleanAccountSnapshots([snap('old', '2026-12-28T09:00', { likes: 40, replies: 3 })], 'instagram')
   assert.deepEqual(kept.metrics, { likes: 40, replies: 3 })
 })
 
 test('audience and content cards differ by platform and are checked', async () => {
-  const { breakdownsFor, checkBreakdown, cleanBreakdowns } = await import('./accountAnalytics.mjs')
+  const { breakdownsFor, checkBreakdown, cleanBreakdowns, inputBreakdownsFor } = await import('./accountAnalytics.mjs')
   assert.deepEqual(breakdownsFor('instagram').map((c) => c.key), ['activeTimes', 'topCountries', 'topCities', 'ageRanges', 'gender', 'viewsByContentType', 'interactionsByContentType'])
-  assert.deepEqual(breakdownsFor('tiktok').map((c) => c.key), ['activeTimes', 'topCountries', 'topCities', 'topLanguages', 'ageRanges', 'gender'])
+  assert.deepEqual(inputBreakdownsFor('tiktok').map((c) => c.key), ['trafficSources', 'searchQueries', 'viewerGender', 'viewerAge', 'viewerCountries', 'viewerActiveTimes', 'followerGender', 'followerAge', 'followerCountries', 'followerActiveTimes'])
   assert.deepEqual(breakdownsFor('youtube').find((c) => c.key === 'viewsByContentType').options.map((o) => o.id), ['videos', 'shorts', 'live', 'posts'])
   // Views by content type: Instagram gives follower and non-follower counts; YouTube gives percentages.
   const igViews = breakdownsFor('instagram').find((c) => c.key === 'viewsByContentType')
@@ -116,9 +116,9 @@ test('audience and content cards differ by platform and are checked', async () =
   assert.match(checkBreakdown(card('instagram', 'gender'), { nonbinary: 5 }).error, /unknown option/)
   assert.equal(checkBreakdown(card('instagram', 'gender'), {}).value, null)
   // Ranked lists: names needed, no repeats, at most 10.
-  assert.deepEqual(checkBreakdown(card('tiktok', 'topCountries'), [{ name: ' Singapore ', percent: 22.4 }, { name: '', percent: '' }, { name: 'Spain', percent: null }]).value, [{ name: 'Singapore', percent: 22.4 }, { name: 'Spain', percent: null }])
-  assert.match(checkBreakdown(card('tiktok', 'topCountries'), [{ name: 'Spain', percent: 5 }, { name: 'spain', percent: 4 }]).error, /twice/)
-  assert.match(checkBreakdown(card('tiktok', 'topCountries'), [{ name: '', percent: 5 }]).error, /needs a name/)
+  assert.deepEqual(checkBreakdown(card('instagram', 'topCountries'), [{ name: ' Singapore ', percent: 22.4 }, { name: '', percent: '' }, { name: 'Spain', percent: null }]).value, [{ name: 'Singapore', percent: 22.4 }, { name: 'Spain', percent: null }])
+  assert.match(checkBreakdown(card('instagram', 'topCountries'), [{ name: 'Spain', percent: 5 }, { name: 'spain', percent: 4 }]).error, /twice/)
+  assert.match(checkBreakdown(card('instagram', 'topCountries'), [{ name: '', percent: 5 }]).error, /needs a name/)
   // Active times, like Instagram: the listed time zone, day + time ranges, and optional 8-bar histograms per day.
   const times = card('instagram', 'activeTimes')
   assert.deepEqual(checkBreakdown(times, { utcOffset: '+08:00', peaks: [{ days: ['thu', 'tue', 'wed'], from: 3, to: 6 }, { days: ['sun'], from: 21, to: 24 }, { days: [], from: '', to: '' }], levels: { sun: [80, 81, 82, 77, 50, 22, 23, 64], mon: [null, null, null, null, null, null, null, null] } }).value,
@@ -138,7 +138,7 @@ test('audience and content cards differ by platform and are checked', async () =
   assert.match(checkBreakdown(card('instagram', 'interactionsByContentType'), { reels: { replies: 5 } }).error, /replies are only for stories/)
   assert.match(checkBreakdown(card('instagram', 'interactionsByContentType'), { reels: { likes: 1.5 } }).error, /whole number/)
   // Stored: only the platform's cards.
-  assert.deepEqual(Object.keys(cleanBreakdowns({ gender: { women: 50 }, interactionsByContentType: { reels: { likes: 80 } }, topLanguages: [{ name: 'English', percent: 70 }] }, 'tiktok')), ['topLanguages', 'gender'])
+  assert.deepEqual(Object.keys(cleanBreakdowns({ gender: { women: 50 }, interactionsByContentType: { reels: { likes: 80 } }, topLanguages: [{ name: 'English', percent: 70 }] }, 'tiktok')), ['topLanguages', 'gender']) // saved before the TikTok view: kept
 })
 
 test('top countries and cities only take real places from the list', async () => {
@@ -156,4 +156,36 @@ test('top countries and cities only take real places from the list', async () =>
   for (const city of CITIES) assert.ok(COUNTRIES.includes(city.slice(city.lastIndexOf(', ') + 2)), city)
   assert.equal(new Set(CITIES).size, CITIES.length)
   assert.equal(new Set(COUNTRIES).size, COUNTRIES.length)
+})
+
+test('TikTok snapshot view: Overview, Viewers and Followers, with its own numbers and cards', async () => {
+  const { PLATFORM_SECTIONS, breakdownsFor, checkBreakdown, formatAccountMetric, inputBreakdownsFor, inputMetricsFor, parseAccountMetricInput, sectionOf } = await import('./accountAnalytics.mjs')
+  assert.deepEqual(PLATFORM_SECTIONS.tiktok.map((s) => s.id), ['overview', 'viewers', 'followers'])
+  const metrics = inputMetricsFor('tiktok')
+  const bySection = (id) => metrics.filter((m) => sectionOf(m, 'tiktok') === id).map((m) => m.label)
+  assert.deepEqual(bySection('overview'), ['Post views', 'Profile views', 'Likes', 'Comments', 'Shares', 'Est. rewards (USD)'])
+  assert.deepEqual(bySection('viewers'), ['Total viewers', 'New viewers'])
+  assert.deepEqual(bySection('followers'), ['Total followers', 'Net followers'])
+  const cards = inputBreakdownsFor('tiktok')
+  assert.deepEqual(cards.filter((c) => sectionOf(c, 'tiktok') === 'overview').map((c) => c.label), ['Traffic sources', 'Search queries'])
+  assert.deepEqual(cards.find((c) => c.key === 'viewerAge').options.map((o) => o.id), ['18-24', '25-34', '35-44', '45-54', '55+'])
+  assert.deepEqual(cards.find((c) => c.key === 'trafficSources').options.map((o) => o.label), ['For You', 'Search', 'Personal profile', 'Following', 'Sound'])
+  // Search queries are free text with percentages; locations are real countries only.
+  assert.deepEqual(checkBreakdown(cards.find((c) => c.key === 'searchQueries'), [{ name: 'akihabara japan', percent: 6.3 }, { name: 'lululemon japan', percent: 4.2 }]).value, [{ name: 'akihabara japan', percent: 6.3 }, { name: 'lululemon japan', percent: 4.2 }])
+  assert.match(checkBreakdown(cards.find((c) => c.key === 'viewerCountries'), [{ name: 'Japn', percent: 30 }]).error, /isn’t a country/)
+  // Net followers can be below zero; rewards are dollars.
+  const net = metrics.find((m) => m.key === 'netFollowers')
+  const rewards = metrics.find((m) => m.key === 'rewards')
+  assert.deepEqual([parseAccountMetricInput(net, '-3').value, parseAccountMetricInput(net, '+1.2K').value, parseAccountMetricInput(net, 'lots').error !== undefined], [-3, 1200, true])
+  assert.deepEqual([parseAccountMetricInput(rewards, '$12.40').value, parseAccountMetricInput(rewards, '-1').error !== undefined], [12.4, true])
+  assert.deepEqual([formatAccountMetric(net, -3), formatAccountMetric(net, 25), formatAccountMetric(rewards, 1234.5)], ['−3', '+25', '$1,234.50'])
+  // Most active times: quarter-hour peaks across the week, optional 24 hourly bars.
+  const clock = breakdownsFor('tiktok').find((c) => c.key === 'viewerActiveTimes')
+  assert.deepEqual(checkBreakdown(clock, { utcOffset: '+08:00', peaks: [{ from: '20:15', to: '21:00' }, { from: '12:00', to: '12:45' }, { from: '', to: '' }] }).value,
+    { utcOffset: '+08:00', peaks: [{ from: '12:00', to: '12:45' }, { from: '20:15', to: '21:00' }] })
+  assert.match(checkBreakdown(clock, { peaks: [{ from: '20:10', to: '21:00' }] }).error, /quarter hour/)
+  assert.match(checkBreakdown(clock, { peaks: [{ from: '21:00', to: '20:00' }] }).error, /8:00 PM is before 9:00 PM/)
+  assert.match(checkBreakdown(clock, { peaks: [{ from: '20:00', to: '21:00' }, { from: '20:30', to: '22:00' }] }).error, /overlap/)
+  assert.equal(checkBreakdown(clock, { peaks: [], levels: Array.from({ length: 24 }, (_, h) => (h === 21 ? 100 : 40)) }).value.levels[21], 100)
+  assert.match(checkBreakdown(clock, { peaks: [], levels: [1, 2] }).error, /24 hourly bars/)
 })

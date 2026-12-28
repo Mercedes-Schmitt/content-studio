@@ -1,10 +1,9 @@
 // Account analytics through the API: reading an account's snapshots, and working out a new snapshot or a correction.
 // The rules are in shared/accountAnalytics.mjs, the same ones the website uses. Nothing here talks to the database.
 import {
-  ACCOUNT_METRICS, ACCOUNT_NOTES_MAX, ACCOUNT_SOURCES, BREAKDOWNS, accountSnapshotProblems, breakdownsFor, checkBreakdown, inputMetricsFor, accountSnapshotsOf, addAccountSnapshot, metricsFor, periodDays,
-  updateAccountSnapshot,
+  ACCOUNT_METRICS, ACCOUNT_NOTES_MAX, ACCOUNT_SOURCES, BREAKDOWNS, accountSnapshotProblems, breakdownsFor, checkAccountMetric, checkBreakdown, inputBreakdownsFor, inputMetricsFor,
+  accountSnapshotsOf, addAccountSnapshot, metricsFor, periodDays, updateAccountSnapshot,
 } from '../../shared/accountAnalytics.mjs'
-import { checkMetric } from '../../shared/analytics.mjs'
 import { localNow } from '../../shared/dates.mjs'
 import { cleanCards } from '../planner.mjs'
 import { ApiError, fieldError } from './fields.mjs'
@@ -18,7 +17,7 @@ const isDate = (value) => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.tes
 // A card as the API returns it (active times use utc_offset; null when not recorded).
 function breakdownOut(card, value) {
   if (value === undefined || value === null) return null
-  if (card.kind !== 'times') return value
+  if (card.kind !== 'times' && card.kind !== 'clock') return value
   return { utc_offset: value.utcOffset || null, peaks: value.peaks || [], levels: value.levels || null }
 }
 
@@ -33,7 +32,7 @@ export function accountSnapshotOut(account, snapshot) {
     source: snapshot.source,
     // Every metric the platform asks for (null = not recorded), plus any no-longer-asked-for one this snapshot has.
     metrics: Object.fromEntries(metricsFor(account.platform).filter((metric) => metric.availability !== 'legacy' || snapshot.metrics[metric.key] !== undefined).map((metric) => [metric.api, snapshot.metrics[metric.key] ?? null])),
-    breakdowns: Object.fromEntries(breakdownsFor(account.platform).map((card) => [card.api, breakdownOut(card, snapshot.breakdowns?.[card.key])])),
+    breakdowns: Object.fromEntries(breakdownsFor(account.platform).filter((card) => card.availability !== 'legacy' || snapshot.breakdowns?.[card.key] !== undefined).map((card) => [card.api, breakdownOut(card, snapshot.breakdowns?.[card.key])])),
     notes: snapshot.notes || null,
     created_at: snapshot.createdAt || null,
     updated_at: snapshot.updatedAt || null,
@@ -41,13 +40,13 @@ export function accountSnapshotOut(account, snapshot) {
 }
 
 /** The cards an account's platform shows, for the API: [{ name, label, kind, options?, availability }]. */
-export const accountBreakdownsOut = (platform) => breakdownsFor(platform).map((card) => ({
+export const accountBreakdownsOut = (platform) => breakdownsFor(platform).filter((card) => card.availability !== 'legacy').map((card) => ({
   name: card.api, label: card.label, kind: card.kind, ...(card.options && { options: card.options.map((option) => option.id) }), ...(card.columns && { columns: card.columns.map((column) => column.id) }), availability: card.availability === 'yes' ? 'always' : 'sometimes',
 }))
 
 /** The metrics an account can have, for the API: [{ name, label, unit, point_in_time, availability }]. */
 export const accountMetricsOut = (platform) => metricsFor(platform).filter((metric) => metric.availability !== 'legacy').map((metric) => ({
-  name: metric.api, label: metric.label, unit: metric.unit, point_in_time: Boolean(metric.pointInTime), availability: metric.availability === 'yes' ? 'always' : 'sometimes',
+  name: metric.api, label: metric.label, unit: { signed: 'signed_count', usd: 'usd' }[metric.unit] || metric.unit, point_in_time: Boolean(metric.pointInTime), availability: metric.availability === 'yes' ? 'always' : 'sometimes',
 }))
 
 /** Filters for reading snapshots: captured_from / captured_to (dates, both included). */
@@ -82,7 +81,7 @@ function checkKeys(body, allowed) {
 }
 
 // existing: the metrics of the snapshot being corrected (a legacy metric it has may still be changed).
-function readFields(body, account, timeZone, existing = {}) {
+function readFields(body, account, timeZone, existing = {}, existingBreakdowns = {}) {
   const errors = []
   const fields = {}
   if ('captured_at' in body) {
@@ -114,7 +113,7 @@ function readFields(body, account, timeZone, existing = {}) {
         const metric = BY_API[name]
         if (!metric) { errors.push(fieldError(`metrics.${name}`, 'unknown_field', `Unknown metric. For ${account.platform}: ${available.map((item) => item.api).join(', ')}.`)); continue }
         if (!available.some((item) => item.key === metric.key)) { errors.push(fieldError(`metrics.${name}`, 'not_available', `${name} isn’t a ${account.platform} account metric. For ${account.platform}: ${available.map((item) => item.api).join(', ')}.`)); continue }
-        const result = checkMetric(metric, raw)
+        const result = checkAccountMetric(metric, raw)
         if (result.error) errors.push(fieldError(`metrics.${name}`, 'invalid_value', result.error))
         else fields.metrics[metric.key] = result.value
       }
@@ -123,7 +122,7 @@ function readFields(body, account, timeZone, existing = {}) {
   if ('breakdowns' in body) {
     if (!body.breakdowns || typeof body.breakdowns !== 'object' || Array.isArray(body.breakdowns)) errors.push(fieldError('breakdowns', 'invalid_type', 'breakdowns must be an object, e.g. { "gender": { "women": 60, "men": 40 } }.'))
     else {
-      const available = breakdownsFor(account.platform)
+      const available = inputBreakdownsFor(account.platform, existingBreakdowns)
       fields.breakdowns = {}
       for (const [name, raw] of Object.entries(body.breakdowns)) {
         const known = BREAKDOWNS.find((card) => card.api === name)
@@ -174,7 +173,7 @@ export function planAccountSnapshotUpdate(body, row, snapshotId, { now, timeZone
   const before = (row.card.snapshots || []).find((item) => item.id === snapshotId)
   if (!before) throw new ApiError(404, 'not_found', 'This account has no snapshot with that id.')
   const errors = checkKeys(body, ['captured_at', 'period_start', 'period_end', 'source', 'metrics', 'breakdowns', 'notes'])
-  const { fields, errors: fieldErrors } = readFields(body, row.card, timeZone, before.metrics)
+  const { fields, errors: fieldErrors } = readFields(body, row.card, timeZone, before.metrics, before.breakdowns || {})
   errors.push(...fieldErrors)
   if (errors.length) throw new ApiError(400, 'validation_failed', 'The changes aren’t valid.', errors)
   const metrics = { ...before.metrics }

@@ -7,10 +7,11 @@ import {
   ACCOUNT_PLATFORMS, HANDLE_MAX, accountLabel, accountPlatformLabel, accountProblem, accountsOn, activeAccountsOn,
   cleanHandle, isProfileUrl, linkPublications, publicationsOfAccount, unlinkedPublications,
 } from '../../shared/accounts.mjs'
-import { formatMetric, metricInputText, parseMetricInput } from '../../shared/analytics.mjs'
+import { metricInputText } from '../../shared/analytics.mjs'
 import {
-  ACCOUNT_SOURCES, ACTIVITY_BUCKETS, columnsFor, PERIOD_PRESETS, RANKED_MAX, UTC_OFFSETS, WEEKDAYS, bucketLabel, clockLabel, inputMetricsFor, offsetLabel, accountSnapshotProblems, accountSnapshotsOf, addAccountSnapshot, breakdownsFor, checkBreakdown, deleteAccountSnapshot, metricsFor,
-  periodDays, periodLabel, periodStartFor, updateAccountSnapshot,
+  ACCOUNT_SOURCES, ACTIVITY_BUCKETS, columnsFor, PERIOD_PRESETS, PLATFORM_SECTIONS, QUARTER_HOURS, RANKED_MAX, UTC_OFFSETS, WEEKDAYS, bucketLabel, clockLabel, formatAccountMetric,
+  inputBreakdownsFor, inputMetricsFor, offsetLabel, parseAccountMetricInput, quarterLabel, sectionOf, accountSnapshotProblems, accountSnapshotsOf, addAccountSnapshot, breakdownsFor,
+  checkBreakdown, deleteAccountSnapshot, metricsFor, periodDays, periodLabel, periodStartFor, updateAccountSnapshot,
 } from '../../shared/accountAnalytics.mjs'
 import { CITIES, COUNTRIES } from '../../shared/places.mjs'
 
@@ -304,7 +305,7 @@ function AccountSnapshots({ account, onSave }) {
         <div className="account-latest">
           <div>
             <span className="account-latest-label">{metrics[0].label}</span>
-            <strong>{latestFollowers ? formatMetric(metrics[0], latestFollowers.metrics.followers) : '—'}</strong>
+            <strong>{latestFollowers ? formatAccountMetric(metrics[0], latestFollowers.metrics.followers) : '—'}</strong>
             {latestFollowers && <span className="muted">as of {when(latestFollowers.capturedAt)}</span>}
           </div>
           <div>
@@ -326,14 +327,24 @@ function AccountSnapshots({ account, onSave }) {
                   <strong>{when(snapshot.capturedAt)}</strong>
                   <span className="muted">{snapshot.periodStart ? periodLabel(snapshot.periodStart, snapshot.periodEnd) : 'No period (follower total only)'} · {sourceLabel(snapshot.source)}</span>
                 </div>
-                {recorded.length > 0 && (
-                  <dl className="account-snapshot-metrics">
-                    {recorded.map((metric) => (
-                      <div key={metric.key}><dt>{metric.label}</dt><dd>{formatMetric(metric, snapshot.metrics[metric.key])}</dd></div>
-                    ))}
-                  </dl>
-                )}
-                <BreakdownCards account={account} breakdowns={snapshot.breakdowns || {}} />
+                {(PLATFORM_SECTIONS[account.platform] ? [...PLATFORM_SECTIONS[account.platform], { id: '', label: 'Saved before this view' }] : [{ id: '', label: '' }]).map((section) => {
+                  const shown = recorded.filter((metric) => sectionOf(metric, account.platform) === section.id)
+                  const hasCards = breakdownsFor(account.platform).some((card) => sectionOf(card, account.platform) === section.id && snapshot.breakdowns?.[card.key])
+                  if (!shown.length && !hasCards) return null
+                  return (
+                    <div key={section.id || 'all'} className="snapshot-view-section">
+                      {section.label && <h4 className="snapshot-section-title">{section.label}</h4>}
+                      {shown.length > 0 && (
+                        <dl className="account-snapshot-metrics">
+                          {shown.map((metric) => (
+                            <div key={metric.key}><dt>{metric.label}</dt><dd>{formatAccountMetric(metric, snapshot.metrics[metric.key])}</dd></div>
+                          ))}
+                        </dl>
+                      )}
+                      <BreakdownCards account={account} breakdowns={snapshot.breakdowns || {}} section={section.id} />
+                    </div>
+                  )
+                })}
                 {snapshot.notes && <p className="account-snapshot-notes">{snapshot.notes}</p>}
                 <div className="account-actions">
                   <button type="button" className="button small" onClick={() => { setNote(''); setEditing({ snapshot }) }}>Correct</button>
@@ -372,7 +383,8 @@ function SnapshotDialog({ account, snapshot, onClose, onSave }) {
   const [values, setValues] = useState(() => Object.fromEntries(metrics.map((metric) => [metric.key, metricInputText(metric, snapshot?.metrics[metric.key])])))
   const [notes, setNotes] = useState(snapshot?.notes || '')
   const [problems, setProblems] = useState([])
-  const cards = breakdownsFor(account.platform)
+  const cards = inputBreakdownsFor(account.platform, snapshot?.breakdowns || {})
+  const sections = PLATFORM_SECTIONS[account.platform] || null
   const [cardInputs, setCardInputs] = useState(() => Object.fromEntries(cards.map((card) => [card.key, cardInputOf(card, snapshot?.breakdowns?.[card.key])])))
   const setCard = (key, value) => { setCardInputs((current) => ({ ...current, [key]: value })); setProblems([]) }
 
@@ -381,6 +393,19 @@ function SnapshotDialog({ account, snapshot, onClose, onSave }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
+
+  const metricFields = (list, legend) => (
+    <fieldset className="snapshot-metrics">
+      <legend>{legend}</legend>
+      {list.map((metric) => (
+        <label key={metric.key}>{metric.label}{metric.availability === 'maybe' && <span className="legend-note"> (if shown)</span>}
+          <input type="text" inputMode={metric.unit === 'signed' ? 'text' : 'decimal'} autoComplete="off" value={values[metric.key]}
+            placeholder={metric.unit === 'seconds' ? 'e.g. 12h 30m' : metric.unit === 'usd' ? 'e.g. 12.40' : metric.unit === 'signed' ? 'e.g. +25 or -3' : 'e.g. 12.4K'}
+            onChange={(event) => { setValues((current) => ({ ...current, [metric.key]: event.target.value })); setProblems([]) }} />
+        </label>
+      ))}
+    </fieldset>
+  )
 
   // A preset period ends on the capture date.
   const captureDate = capturedAt.slice(0, 10)
@@ -392,7 +417,7 @@ function SnapshotDialog({ account, snapshot, onClose, onSave }) {
     const found = []
     const parsed = {}
     for (const metric of metrics) {
-      const result = parseMetricInput(metric, values[metric.key])
+      const result = parseAccountMetricInput(metric, values[metric.key])
       if (result.error) found.push(result.error)
       else if (result.value !== null) parsed[metric.key] = result.value
     }
@@ -441,22 +466,31 @@ function SnapshotDialog({ account, snapshot, onClose, onSave }) {
           ) : period !== 'none' && periodStart && <p className="field-hint snapshot-period-hint">{periodLabel(periodStart, periodEnd)}</p>}
         </div>
         <p className="field-hint">The follower total is as of the capture time; every other number is for the reporting period. Leave a box blank if the app doesn’t show it: blank stays unknown, never zero.</p>
-        <fieldset className="snapshot-metrics">
-          <legend>Numbers</legend>
-          {metrics.map((metric) => (
-            <label key={metric.key}>{metric.label}{metric.availability === 'maybe' && <span className="legend-note"> (if shown)</span>}
-              <input type="text" inputMode="decimal" autoComplete="off" value={values[metric.key]} placeholder={metric.unit === 'seconds' ? 'e.g. 12h 30m' : 'e.g. 12.4K'}
-                onChange={(event) => { setValues((current) => ({ ...current, [metric.key]: event.target.value })); setProblems([]) }} />
-            </label>
-          ))}
-        </fieldset>
-        {cards.length > 0 && (
-          <div className="snapshot-cards">
-            <h3>Audience and content</h3>
-            <p className="field-hint">What the app shows for this account. Percentages are of the whole; leave anything it doesn’t show blank.</p>
-            {cards.map((card) => <CardInput key={card.key} card={card} value={cardInputs[card.key]} onChange={(value) => setCard(card.key, value)} />)}
-          </div>
+        {sections ? sections.map((section) => {
+          const sectionMetrics = metrics.filter((metric) => sectionOf(metric, account.platform) === section.id)
+          const sectionCards = cards.filter((card) => sectionOf(card, account.platform) === section.id)
+          return (
+            <div key={section.id} className="snapshot-section">
+              <h3>{section.label}</h3>
+              {sectionMetrics.length > 0 && metricFields(sectionMetrics, `${section.label} numbers`)}
+              {sectionCards.map((card) => <CardInput key={card.key} card={card} value={cardInputs[card.key]} onChange={(value) => setCard(card.key, value)} />)}
+            </div>
+          )
+        }) : (
+          <>
+            {metricFields(metrics, 'Numbers')}
+            {cards.length > 0 && (
+              <div className="snapshot-cards">
+                <h3>Audience and content</h3>
+                <p className="field-hint">What the app shows for this account. Percentages are of the whole; leave anything it doesn’t show blank.</p>
+                {cards.map((card) => <CardInput key={card.key} card={card} value={cardInputs[card.key]} onChange={(value) => setCard(card.key, value)} />)}
+              </div>
+            )}
+          </>
         )}
+        {/* Numbers saved before the platform's view changed, still there to correct. */}
+        {sections && metrics.some((metric) => !sectionOf(metric, account.platform)) && metricFields(metrics.filter((metric) => !sectionOf(metric, account.platform)), 'Other numbers already saved')}
+        {sections && cards.filter((card) => !sectionOf(card, account.platform)).map((card) => <CardInput key={card.key} card={card} value={cardInputs[card.key]} onChange={(value) => setCard(card.key, value)} />)}
         <label>Notes (optional)
           <textarea rows={2} maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} />
         </label>
@@ -475,6 +509,10 @@ const RANKED_ROWS = 5
 const percentText = (value) => (value === null || value === undefined ? '' : String(value))
 /** What a card's form boxes start with (text, as typed). */
 function cardInputOf(card, value) {
+  if (card.kind === 'clock') {
+    const peaks = (value?.peaks || []).map((peak) => ({ from: peak.from, to: peak.to }))
+    return { utcOffset: value ? value.utcOffset || '' : studioOffset(), peaks: peaks.length ? peaks : [{ from: '', to: '' }], levels: Array.from({ length: 24 }, (_, i) => percentText(value?.levels?.[i])) }
+  }
   if (card.kind === 'shares') return Object.fromEntries(card.options.map((option) => [option.id, percentText(value?.[option.id])]))
   if (card.kind === 'matrix') return Object.fromEntries(card.options.map((option) => [option.id, Object.fromEntries(columnsFor(card, option.id).map((column) => [column.id, value?.[option.id]?.[column.id] === undefined ? '' : String(value[option.id][column.id])]))]))
   if (card.kind === 'ranked') {
@@ -507,6 +545,17 @@ function readPercent(text, label) {
 }
 /** A card's boxes as values checkBreakdown understands. */
 function readCardInput(card, input) {
+  if (card.kind === 'clock') {
+    const levels = []
+    for (const [hour, text] of input.levels.entries()) {
+      const read = readPercent(text, `${card.label} (${clockLabel(hour)} bar)`)
+      if (read.error) return read
+      levels.push(read.value)
+    }
+    const peaks = input.peaks.filter((peak) => peak.from || peak.to)
+    const hasLevels = levels.some((bar) => bar !== null)
+    return { value: peaks.length || hasLevels ? { utcOffset: input.utcOffset, peaks, ...(hasLevels && { levels }) } : null }
+  }
   if (card.kind === 'shares') {
     const out = {}
     for (const option of card.options) {
@@ -611,7 +660,63 @@ function CardInput({ card, value, onChange }) {
       </fieldset>
     )
   }
+  if (card.kind === 'clock') return <ClockTimesInput title={title} value={value} onChange={onChange} />
   return <ActiveTimesInput card={card} title={title} value={value} onChange={onChange} />
+}
+
+// TikTok's most active times: one 24-hour chart for the whole last 7 days, in 15-minute steps. Recorded as the time
+// zone, the peak times (to the quarter hour), and optionally a bar per hour as % of the tallest.
+function ClockTimesInput({ title, value, onChange }) {
+  const setPeak = (index, peak) => onChange({ ...value, peaks: value.peaks.map((item, i) => (i === index ? peak : item)) })
+  const setBar = (hour, text) => onChange({ ...value, levels: value.levels.map((bar, i) => (i === hour ? text : bar)) })
+  return (
+    <fieldset className="card-input">
+      {title}
+      <label className="tz-field">Time zone the app lists
+        <select value={value.utcOffset} onChange={(event) => onChange({ ...value, utcOffset: event.target.value })}>
+          <option value="">Not recorded</option>
+          {UTC_OFFSETS.map((offset) => <option key={offset} value={offset}>{offsetLabel(offset)}</option>)}
+        </select>
+      </label>
+      <div className="times-section">
+        <span className="times-section-title">Peak times</span>
+        {value.peaks.map((peak, index) => (
+          <div key={index} className="time-range clock-range">
+            <label>From
+              <select value={peak.from} aria-label={`Peak ${index + 1}: from`} onChange={(event) => setPeak(index, { ...peak, from: event.target.value })}>
+                <option value="">Start</option>
+                {QUARTER_HOURS.slice(0, 96).map((time) => <option key={time} value={time}>{quarterLabel(time)}</option>)}
+              </select>
+            </label>
+            <label>To
+              <select value={peak.to} aria-label={`Peak ${index + 1}: to`} onChange={(event) => setPeak(index, { ...peak, to: event.target.value })}>
+                <option value="">End</option>
+                {QUARTER_HOURS.slice(1).map((time) => <option key={time} value={time}>{quarterLabel(time)}{time === '24:00' ? ' (midnight)' : ''}</option>)}
+              </select>
+            </label>
+            {value.peaks.length > 1 && <button type="button" className="link-button strong" onClick={() => onChange({ ...value, peaks: value.peaks.filter((_, i) => i !== index) })}>Remove<span className="sr-only"> peak {index + 1}</span></button>}
+          </div>
+        ))}
+        {value.peaks.length < 14 && <button type="button" className="link-button strong" onClick={() => onChange({ ...value, peaks: [...value.peaks, { from: '', to: '' }] })}>Add a peak</button>}
+      </div>
+      <div className="times-section">
+        <span className="times-section-title">Hourly chart (optional)</span>
+        <p className="field-hint">Each hour’s bar as a % of the tallest bar (the tallest is 100).</p>
+        <div className="histogram-input hourly">
+          {value.levels.map((bar, hour) => {
+            const height = Math.max(0, Math.min(100, Number(String(bar).replace('%', '')) || 0))
+            return (
+              <label key={hour}>
+                <span className="histogram-bar" aria-hidden="true"><span style={{ height: `${height}%` }} /></span>
+                <input type="text" inputMode="decimal" autoComplete="off" value={bar} aria-label={`${clockLabel(hour)} bar`} onChange={(event) => setBar(hour, event.target.value)} />
+                <span className="histogram-label">{bucketLabel(hour)}</span>
+              </label>
+            )
+          })}
+        </div>
+      </div>
+    </fieldset>
+  )
 }
 
 // Follower active times, laid out like Instagram's: the time zone it's based on, the "most active" days and times,
@@ -691,13 +796,37 @@ function ActiveTimesInput({ card, title, value, onChange }) {
 }
 
 // A snapshot's cards: bars for percentages, days and hours for activity.
-function BreakdownCards({ account, breakdowns }) {
-  const cards = breakdownsFor(account.platform).filter((card) => breakdowns[card.key])
+// section: only the cards in that section of the platform's view (undefined = all).
+function BreakdownCards({ account, breakdowns, section }) {
+  const cards = breakdownsFor(account.platform).filter((card) => breakdowns[card.key] && (section === undefined || sectionOf(card, account.platform) === section))
   if (!cards.length) return null
   return (
     <div className="breakdown-cards">
       {cards.map((card) => {
         const value = breakdowns[card.key]
+        if (card.kind === 'clock') {
+          const top = value.levels ? Math.max(...value.levels.filter((bar) => bar !== null)) : null
+          return (
+            <div key={card.key} className={`breakdown-card${value.levels ? ' breakdown-matrix' : ''}`}>
+              <h4>{card.label}{value.utcOffset ? <span className="muted"> · {offsetLabel(value.utcOffset)}</span> : ''}</h4>
+              {value.peaks.length > 0 && (
+                <ul className="time-list">
+                  {value.peaks.map((peak) => <li key={peak.from}><strong>{quarterLabel(peak.from)} – {quarterLabel(peak.to)}</strong></li>)}
+                </ul>
+              )}
+              {value.levels && (
+                <div className="hour-chart" role="img" aria-label={`Activity by hour: ${value.levels.map((bar, hour) => (bar === null ? null : `${clockLabel(hour)} ${bar}`)).filter(Boolean).join(', ')}`}>
+                  {value.levels.map((bar, hour) => (
+                    <span key={hour} className="hour-col" title={`${clockLabel(hour)}: ${bar ?? '—'}`}>
+                      <span className="hour-bar"><span className={bar !== null && bar === top ? 'peak' : ''} style={{ height: `${bar ?? 0}%` }} /></span>
+                      <span className="hour-label" aria-hidden="true">{hour % 3 === 0 ? bucketLabel(hour) : ' '}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        }
         if (card.kind === 'times') {
           const days = WEEKDAYS.filter((weekday) => value.levels?.[weekday.id])
           return (

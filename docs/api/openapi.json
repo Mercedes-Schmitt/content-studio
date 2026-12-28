@@ -3279,13 +3279,20 @@
                         "minimum": 0,
                         "description": "Total followers (total as of captured_at). Platforms: instagram, tiktok, youtube."
                       },
+                      "net_followers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "description": "Net followers (can be below zero). Platforms: tiktok."
+                      },
                       "followers_gained": {
                         "type": [
                           "integer",
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Followers gained. Platforms: instagram, tiktok, youtube."
+                        "description": "Followers gained. Platforms: instagram, youtube."
                       },
                       "followers_lost": {
                         "type": [
@@ -3293,7 +3300,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Followers lost. Platforms: instagram, tiktok, youtube."
+                        "description": "Followers lost. Platforms: instagram, youtube."
                       },
                       "views": {
                         "type": [
@@ -3310,6 +3317,14 @@
                         ],
                         "minimum": 0,
                         "description": "Accounts reached. Platforms: instagram, tiktok, youtube."
+                      },
+                      "new_viewers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "New viewers. Platforms: tiktok."
                       },
                       "profile_visits": {
                         "type": [
@@ -3343,13 +3358,21 @@
                         "minimum": 0,
                         "description": "Shares. Platforms: tiktok, youtube."
                       },
+                      "estimated_rewards_usd": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Est. rewards (USD), in US dollars. Platforms: tiktok."
+                      },
                       "saves": {
                         "type": [
                           "integer",
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Saves. Platforms: tiktok (if shown)."
+                        "description": "Saves. Platforms: ."
                       },
                       "reposts": {
                         "type": [
@@ -3357,7 +3380,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Reposts. Platforms: tiktok (if shown)."
+                        "description": "Reposts. Platforms: ."
                       },
                       "replies": {
                         "type": [
@@ -3373,7 +3396,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Watch time, in seconds. Platforms: tiktok, youtube."
+                        "description": "Watch time, in seconds. Platforms: youtube."
                       },
                       "returning_viewers": {
                         "type": [
@@ -3381,7 +3404,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Returning viewers. Platforms: tiktok (if shown), youtube."
+                        "description": "Returning viewers. Platforms: youtube."
                       },
                       "external_link_clicks": {
                         "type": [
@@ -3389,7 +3412,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "External link clicks. Platforms: instagram (if shown), tiktok (if shown), youtube (if shown)."
+                        "description": "External link clicks. Platforms: instagram (if shown), youtube (if shown)."
                       }
                     }
                   },
@@ -3404,7 +3427,7 @@
                           "null"
                         ],
                         "additionalProperties": false,
-                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram, tiktok, youtube.",
+                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram, youtube.",
                         "properties": {
                           "utc_offset": {
                             "type": [
@@ -3625,7 +3648,7 @@
                           "null"
                         ],
                         "maxItems": 10,
-                        "description": "Top countries, most first. Platforms: instagram, tiktok, youtube.",
+                        "description": "Top countries, most first. Platforms: instagram, youtube.",
                         "items": {
                           "type": "object",
                           "additionalProperties": false,
@@ -3655,7 +3678,7 @@
                           "null"
                         ],
                         "maxItems": 10,
-                        "description": "Top cities, most first. Platforms: instagram, tiktok, youtube (if shown).",
+                        "description": "Top cities, most first. Platforms: instagram, youtube (if shown).",
                         "items": {
                           "type": "object",
                           "additionalProperties": false,
@@ -3685,7 +3708,7 @@
                           "null"
                         ],
                         "maxItems": 10,
-                        "description": "Top languages, most first. Platforms: tiktok (if shown), youtube (if shown).",
+                        "description": "Top languages, most first. Platforms: youtube (if shown).",
                         "items": {
                           "type": "object",
                           "additionalProperties": false,
@@ -3714,7 +3737,7 @@
                           "object",
                           "null"
                         ],
-                        "description": "Age ranges: percent per option. Platforms: instagram, tiktok, youtube.",
+                        "description": "Age ranges: percent per option. Platforms: instagram, youtube.",
                         "additionalProperties": false,
                         "properties": {
                           "13-17": {
@@ -3780,7 +3803,7 @@
                           "object",
                           "null"
                         ],
-                        "description": "Gender: percent per option. Platforms: instagram, tiktok, youtube.",
+                        "description": "Gender: percent per option. Platforms: instagram, youtube.",
                         "additionalProperties": false,
                         "properties": {
                           "women": {
@@ -4272,6 +4295,502 @@
                                 ],
                                 "minimum": 0
                               }
+                            }
+                          }
+                        }
+                      },
+                      "traffic_sources": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Traffic sources: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "for_you": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "search": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "profile": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "following": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "sound": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "search_queries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Search queries, most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "viewer_gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Viewer gender: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "viewer_age": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Viewer age: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "viewer_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Viewer locations (countries), most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "viewer_active_times": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "When viewers are most active (last 7 days): TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ]
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                },
+                                "to": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                }
+                              }
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "minItems": 24,
+                            "maxItems": 24,
+                            "items": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "follower_gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Follower gender: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "follower_age": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Follower age: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "follower_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Follower locations (countries), most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "follower_active_times": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "When followers are most active: TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ]
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                },
+                                "to": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                }
+                              }
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "minItems": 24,
+                            "maxItems": 24,
+                            "items": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
                             }
                           }
                         }
@@ -4456,13 +4975,20 @@
                         "minimum": 0,
                         "description": "Total followers (total as of captured_at). Platforms: instagram, tiktok, youtube."
                       },
+                      "net_followers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "description": "Net followers (can be below zero). Platforms: tiktok."
+                      },
                       "followers_gained": {
                         "type": [
                           "integer",
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Followers gained. Platforms: instagram, tiktok, youtube."
+                        "description": "Followers gained. Platforms: instagram, youtube."
                       },
                       "followers_lost": {
                         "type": [
@@ -4470,7 +4996,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Followers lost. Platforms: instagram, tiktok, youtube."
+                        "description": "Followers lost. Platforms: instagram, youtube."
                       },
                       "views": {
                         "type": [
@@ -4487,6 +5013,14 @@
                         ],
                         "minimum": 0,
                         "description": "Accounts reached. Platforms: instagram, tiktok, youtube."
+                      },
+                      "new_viewers": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "New viewers. Platforms: tiktok."
                       },
                       "profile_visits": {
                         "type": [
@@ -4520,13 +5054,21 @@
                         "minimum": 0,
                         "description": "Shares. Platforms: tiktok, youtube."
                       },
+                      "estimated_rewards_usd": {
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Est. rewards (USD), in US dollars. Platforms: tiktok."
+                      },
                       "saves": {
                         "type": [
                           "integer",
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Saves. Platforms: tiktok (if shown)."
+                        "description": "Saves. Platforms: ."
                       },
                       "reposts": {
                         "type": [
@@ -4534,7 +5076,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Reposts. Platforms: tiktok (if shown)."
+                        "description": "Reposts. Platforms: ."
                       },
                       "replies": {
                         "type": [
@@ -4550,7 +5092,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Watch time, in seconds. Platforms: tiktok, youtube."
+                        "description": "Watch time, in seconds. Platforms: youtube."
                       },
                       "returning_viewers": {
                         "type": [
@@ -4558,7 +5100,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Returning viewers. Platforms: tiktok (if shown), youtube."
+                        "description": "Returning viewers. Platforms: youtube."
                       },
                       "external_link_clicks": {
                         "type": [
@@ -4566,7 +5108,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "External link clicks. Platforms: instagram (if shown), tiktok (if shown), youtube (if shown)."
+                        "description": "External link clicks. Platforms: instagram (if shown), youtube (if shown)."
                       }
                     }
                   },
@@ -4581,7 +5123,7 @@
                           "null"
                         ],
                         "additionalProperties": false,
-                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram, tiktok, youtube.",
+                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram, youtube.",
                         "properties": {
                           "utc_offset": {
                             "type": [
@@ -4802,7 +5344,7 @@
                           "null"
                         ],
                         "maxItems": 10,
-                        "description": "Top countries, most first. Platforms: instagram, tiktok, youtube.",
+                        "description": "Top countries, most first. Platforms: instagram, youtube.",
                         "items": {
                           "type": "object",
                           "additionalProperties": false,
@@ -4832,7 +5374,7 @@
                           "null"
                         ],
                         "maxItems": 10,
-                        "description": "Top cities, most first. Platforms: instagram, tiktok, youtube (if shown).",
+                        "description": "Top cities, most first. Platforms: instagram, youtube (if shown).",
                         "items": {
                           "type": "object",
                           "additionalProperties": false,
@@ -4862,7 +5404,7 @@
                           "null"
                         ],
                         "maxItems": 10,
-                        "description": "Top languages, most first. Platforms: tiktok (if shown), youtube (if shown).",
+                        "description": "Top languages, most first. Platforms: youtube (if shown).",
                         "items": {
                           "type": "object",
                           "additionalProperties": false,
@@ -4891,7 +5433,7 @@
                           "object",
                           "null"
                         ],
-                        "description": "Age ranges: percent per option. Platforms: instagram, tiktok, youtube.",
+                        "description": "Age ranges: percent per option. Platforms: instagram, youtube.",
                         "additionalProperties": false,
                         "properties": {
                           "13-17": {
@@ -4957,7 +5499,7 @@
                           "object",
                           "null"
                         ],
-                        "description": "Gender: percent per option. Platforms: instagram, tiktok, youtube.",
+                        "description": "Gender: percent per option. Platforms: instagram, youtube.",
                         "additionalProperties": false,
                         "properties": {
                           "women": {
@@ -5449,6 +5991,502 @@
                                 ],
                                 "minimum": 0
                               }
+                            }
+                          }
+                        }
+                      },
+                      "traffic_sources": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Traffic sources: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "for_you": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "search": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "profile": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "following": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "sound": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "search_queries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Search queries, most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "viewer_gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Viewer gender: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "viewer_age": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Viewer age: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "viewer_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Viewer locations (countries), most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "viewer_active_times": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "When viewers are most active (last 7 days): TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ]
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                },
+                                "to": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                }
+                              }
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "minItems": 24,
+                            "maxItems": 24,
+                            "items": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "follower_gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Follower gender: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "follower_age": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Follower age: percent per option. Platforms: tiktok.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "follower_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Follower locations (countries), most first. Platforms: tiktok.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "follower_active_times": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "When followers are most active: TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "properties": {
+                          "utc_offset": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "-12:00",
+                              "-11:00",
+                              "-10:00",
+                              "-09:30",
+                              "-09:00",
+                              "-08:00",
+                              "-07:00",
+                              "-06:00",
+                              "-05:00",
+                              "-04:00",
+                              "-03:30",
+                              "-03:00",
+                              "-02:00",
+                              "-01:00",
+                              "+00:00",
+                              "+01:00",
+                              "+02:00",
+                              "+03:00",
+                              "+03:30",
+                              "+04:00",
+                              "+04:30",
+                              "+05:00",
+                              "+05:30",
+                              "+05:45",
+                              "+06:00",
+                              "+06:30",
+                              "+07:00",
+                              "+08:00",
+                              "+08:45",
+                              "+09:00",
+                              "+09:30",
+                              "+10:00",
+                              "+10:30",
+                              "+11:00",
+                              "+12:00",
+                              "+12:45",
+                              "+13:00",
+                              "+14:00",
+                              null
+                            ]
+                          },
+                          "peaks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "from",
+                                "to"
+                              ],
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                },
+                                "to": {
+                                  "type": "string",
+                                  "pattern": "^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$"
+                                }
+                              }
+                            }
+                          },
+                          "levels": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "minItems": 24,
+                            "maxItems": 24,
+                            "items": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
                             }
                           }
                         }
@@ -8855,7 +9893,9 @@
                   "type": "string",
                   "enum": [
                     "count",
-                    "seconds"
+                    "seconds",
+                    "signed_count",
+                    "usd"
                   ]
                 },
                 "point_in_time": {
@@ -8896,7 +9936,8 @@
                     "shares",
                     "ranked",
                     "times",
-                    "matrix"
+                    "matrix",
+                    "clock"
                   ]
                 },
                 "options": {

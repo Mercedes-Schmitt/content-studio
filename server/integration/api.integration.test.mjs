@@ -1372,3 +1372,28 @@ test('account snapshots through the API: record with approval, platform metrics 
   const card = (await site('/api/planner')).body.cards.find((item) => item.id === ig)
   assert.deepEqual(card.snapshots.map((s) => s.metrics.followers ?? null), [1000, 1080, 1100])
 })
+
+test('TikTok snapshots through the API: its own numbers and cards, net followers below zero, rewards in dollars, quarter-hour peaks', async () => {
+  const { call, approve } = await setup()
+  const tt = (await approve('/api/v1/accounts', 'POST', { platform: 'tiktok', handle: 'me' })).commit.body.account.id
+  const base = `/api/v1/accounts/${tt}/snapshots`
+  const read = (await call(base)).body
+  assert.deepEqual(read.available_metrics.map((m) => m.name), ['followers', 'net_followers', 'views', 'accounts_reached', 'new_viewers', 'profile_visits', 'likes', 'comments', 'shares', 'estimated_rewards_usd'])
+  assert.deepEqual(read.available_metrics.filter((m) => ['net_followers', 'estimated_rewards_usd'].includes(m.name)).map((m) => m.unit), ['signed_count', 'usd'])
+  assert.ok(read.available_breakdowns.some((b) => b.name === 'viewer_active_times' && b.kind === 'clock'))
+  const body = {
+    captured_at: '2026-12-20T09:00', period_start: '2026-12-14', period_end: '2026-12-20',
+    metrics: { followers: 3120, net_followers: -3, views: 48200, estimated_rewards_usd: 12.4 },
+    breakdowns: { traffic_sources: { for_you: 82, search: 9.5 }, search_queries: [{ name: 'akihabara japan', percent: 6.3 }], viewer_age: { '55+': 4 }, viewer_active_times: { utc_offset: '+08:00', peaks: [{ from: '20:15', to: '21:00' }] } },
+  }
+  const done = await approve(base, 'POST', body)
+  assert.equal(done.commit.status, 201)
+  conforms('/api/v1/accounts/{id}/snapshots', 'post', 201, done.commit.body)
+  const out = done.commit.body.snapshot
+  assert.deepEqual([out.metrics.net_followers, out.metrics.estimated_rewards_usd, out.breakdowns.viewer_active_times], [-3, 12.4, { utc_offset: '+08:00', peaks: [{ from: '20:15', to: '21:00' }], levels: null }])
+  assert.ok(!('reposts' in out.metrics) && !('gender' in out.breakdowns), 'not part of TikTok’s view')
+  const old = await call(base, { method: 'POST', body: { captured_at: '2026-12-19T09:00', metrics: { reposts: 4 }, mode: 'preview' } })
+  assert.equal(old.body.error.details[0].code, 'not_available')
+  const offQuarter = await call(base, { method: 'POST', body: { captured_at: '2026-12-19T09:00', breakdowns: { viewer_active_times: { peaks: [{ from: '20:10', to: '21:00' }] } }, mode: 'preview' } })
+  assert.equal(offQuarter.body.error.details[0].field, 'breakdowns.viewer_active_times')
+})

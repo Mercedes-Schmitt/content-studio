@@ -18,30 +18,81 @@
 // - Every snapshot is kept; adding one never replaces another. Snapshots can be corrected (or deleted on the website).
 // - The same capture time twice, or the same numbers and period twice on the same day, is a duplicate and refused.
 // - Account numbers are never worked out by adding up posts' numbers (that would double-count reach).
-import { checkMetric } from './analytics.mjs'
+import { checkMetric, formatMetric, parseMetricInput } from './analytics.mjs'
 import { CITIES, findCity, findCountry } from './places.mjs'
 
 // availability per platform: 'yes' (the app shows it) or 'maybe' (only sometimes). Left out: the app doesn't have it.
 // 'legacy': no longer asked for (recorded another way now), but values already saved are kept and shown.
 // pointInTime: a running total as of the capture time, not a count for the period.
+// section: where it sits on platforms whose snapshot view has sections (TikTok: Overview, Viewers, Followers).
+// unit: count, seconds, signed (a whole number that can be below zero, like net followers), or usd (money, 2 decimals).
+const TT_OVERVIEW = { tiktok: 'overview' }
+const TT_VIEWERS = { tiktok: 'viewers' }
+const TT_FOLLOWERS = { tiktok: 'followers' }
 export const ACCOUNT_METRICS = [
-  { key: 'followers', api: 'followers', label: 'Total followers', labels: { youtube: 'Total subscribers' }, unit: 'count', pointInTime: true, platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'followersGained', api: 'followers_gained', label: 'Followers gained', labels: { youtube: 'Subscribers gained' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'followersLost', api: 'followers_lost', label: 'Followers lost', labels: { youtube: 'Subscribers lost' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'views', api: 'views', label: 'Views', unit: 'count', platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'reach', api: 'accounts_reached', label: 'Accounts reached', labels: { tiktok: 'Unique viewers', youtube: 'Unique viewers' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'profileVisits', api: 'profile_visits', label: 'Profile visits', labels: { tiktok: 'Profile views' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'yes' } },
+  { key: 'followers', api: 'followers', label: 'Total followers', labels: { youtube: 'Total subscribers' }, unit: 'count', pointInTime: true, section: TT_FOLLOWERS, platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
+  { key: 'netFollowers', api: 'net_followers', label: 'Net followers', unit: 'signed', section: TT_FOLLOWERS, platforms: { tiktok: 'yes' } },
+  { key: 'followersGained', api: 'followers_gained', label: 'Followers gained', labels: { youtube: 'Subscribers gained' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
+  { key: 'followersLost', api: 'followers_lost', label: 'Followers lost', labels: { youtube: 'Subscribers lost' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
+  { key: 'views', api: 'views', label: 'Views', labels: { tiktok: 'Post views' }, unit: 'count', section: TT_OVERVIEW, platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
+  { key: 'reach', api: 'accounts_reached', label: 'Accounts reached', labels: { tiktok: 'Total viewers', youtube: 'Unique viewers' }, unit: 'count', section: TT_VIEWERS, platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
+  { key: 'newViewers', api: 'new_viewers', label: 'New viewers', unit: 'count', section: TT_VIEWERS, platforms: { tiktok: 'yes' } },
+  { key: 'profileVisits', api: 'profile_visits', label: 'Profile visits', labels: { tiktok: 'Profile views' }, unit: 'count', section: TT_OVERVIEW, platforms: { instagram: 'yes', tiktok: 'yes' } },
   // Instagram: likes, comments, shares, saves, reposts and replies are recorded per content type (interactionsByContentType).
-  { key: 'likes', api: 'likes', label: 'Likes', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'comments', api: 'comments', label: 'Comments', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'shares', api: 'shares', label: 'Shares', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'saves', api: 'saves', label: 'Saves', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'maybe' } },
-  { key: 'reposts', api: 'reposts', label: 'Reposts', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'maybe' } },
+  { key: 'likes', api: 'likes', label: 'Likes', unit: 'count', section: TT_OVERVIEW, platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
+  { key: 'comments', api: 'comments', label: 'Comments', unit: 'count', section: TT_OVERVIEW, platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
+  { key: 'shares', api: 'shares', label: 'Shares', unit: 'count', section: TT_OVERVIEW, platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
+  { key: 'rewards', api: 'estimated_rewards_usd', label: 'Est. rewards (USD)', unit: 'usd', section: TT_OVERVIEW, platforms: { tiktok: 'yes' } },
+  { key: 'saves', api: 'saves', label: 'Saves', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'legacy' } },
+  { key: 'reposts', api: 'reposts', label: 'Reposts', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'legacy' } },
   { key: 'replies', api: 'replies', label: 'Replies', labels: { instagram: 'Replies (stories)' }, unit: 'count', platforms: { instagram: 'legacy' } },
-  { key: 'watchTime', api: 'watch_time_seconds', label: 'Watch time', unit: 'seconds', max: 100_000_000_000, platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'returningViewers', api: 'returning_viewers', label: 'Returning viewers', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'maybe', youtube: 'yes' } },
-  { key: 'linkClicks', api: 'external_link_clicks', label: 'External link clicks', unit: 'count', platforms: { instagram: 'maybe', tiktok: 'maybe', youtube: 'maybe' } },
+  { key: 'watchTime', api: 'watch_time_seconds', label: 'Watch time', unit: 'seconds', max: 100_000_000_000, platforms: { instagram: 'legacy', tiktok: 'legacy', youtube: 'yes' } },
+  { key: 'returningViewers', api: 'returning_viewers', label: 'Returning viewers', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'legacy', youtube: 'yes' } },
+  { key: 'linkClicks', api: 'external_link_clicks', label: 'External link clicks', unit: 'count', platforms: { instagram: 'maybe', tiktok: 'legacy', youtube: 'maybe' } },
 ]
+// Platforms whose snapshot view is split the way their app is (the rest show numbers, then cards).
+export const PLATFORM_SECTIONS = {
+  tiktok: [{ id: 'overview', label: 'Overview' }, { id: 'viewers', label: 'Viewers' }, { id: 'followers', label: 'Followers' }],
+}
+/** Where a metric or card sits on a platform with sections ('' when the platform has none). */
+export const sectionOf = (item, platform) => item.section?.[platform] || ''
+
+const COUNT_LIMIT = 1_000_000_000_000
+/** A value for people: "$1,234.50" for USD, "+12" / "−3" for signed counts, otherwise like a post's metric. */
+export function formatAccountMetric(metric, value) {
+  if (value === null || value === undefined) return ''
+  if (metric.unit === 'usd') return `$${value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+  if (metric.unit === 'signed') return value > 0 ? `+${value.toLocaleString('en-US')}` : value < 0 ? `−${Math.abs(value).toLocaleString('en-US')}` : '0'
+  return formatMetric(metric, value)
+}
+/** What was typed for an account metric: "$12.40" or "12.4" for USD, "+12", "-3" or "1.2K" for signed counts. */
+export function parseAccountMetricInput(metric, typed) {
+  if (metric.unit !== 'signed' && metric.unit !== 'usd') return parseMetricInput(metric, typed)
+  const text = String(typed ?? '').trim().replace(/[,\s]/g, '').replace(/^\$/, '').replace('−', '-')
+  if (!text) return { value: null }
+  if (metric.unit === 'usd') {
+    if (!/^\d+(\.\d+)?$/.test(text)) return { error: `${metric.label}: type an amount like 12.40.` }
+    return checkAccountMetric(metric, Number(text))
+  }
+  const match = text.toLowerCase().match(/^([+-])?(\d+(?:\.\d+)?)(k|m)?$/)
+  if (!match) return { error: `${metric.label}: type a whole number like 25, +25 or -3.` }
+  const value = Math.round(Number(match[2]) * ({ k: 1e3, m: 1e6 }[match[3]] || 1)) * (match[1] === '-' ? -1 : 1)
+  return checkAccountMetric(metric, value)
+}
+/** Checks one account metric value: like a post's (checkMetric), plus signed counts and USD amounts. */
+export function checkAccountMetric(metric, raw) {
+  if (metric.unit !== 'signed' && metric.unit !== 'usd') return checkMetric(metric, raw)
+  if (raw === null || raw === undefined || raw === '') return { value: null }
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return { error: `${metric.label} must be a number.` }
+  if (metric.unit === 'signed') {
+    if (!Number.isInteger(raw)) return { error: `${metric.label} must be a whole number.` }
+    if (Math.abs(raw) > COUNT_LIMIT) return { error: `${metric.label} is too large.` }
+    return { value: raw }
+  }
+  if (raw < 0) return { error: `${metric.label} can’t be negative.` }
+  if (raw > COUNT_LIMIT) return { error: `${metric.label} is too large.` }
+  return { value: Math.round(raw * 100) / 100 }
+}
 export const ACCOUNT_METRIC = Object.fromEntries(ACCOUNT_METRICS.map((metric) => [metric.key, metric]))
 export const ACCOUNT_SOURCES = [
   { id: 'manual', label: 'Typed in' },
@@ -81,18 +132,27 @@ export const VIEWER_TYPES = [{ id: 'followers', label: 'Followers' }, { id: 'non
 /** The interactions a content type has (replies are only for stories). */
 export const columnsFor = (card, row) => card.columns.filter((column) => !column.onlyFor || column.onlyFor.includes(row))
 export const RANKED_NAME_MAX = 60
+const GENDERS = [{ id: 'women', label: 'Women' }, { id: 'men', label: 'Men' }, { id: 'other', label: 'Other / not specified' }]
+const TIKTOK_AGES = [{ id: '18-24', label: '18–24' }, { id: '25-34', label: '25–34' }, { id: '35-44', label: '35–44' }, { id: '45-54', label: '45–54' }, { id: '55+', label: '55+' }]
+// "clock" cards (TikTok's most active times): peak ranges at 15-minute steps over the whole week, and optionally 24
+// hourly bars (% of the tallest): { utcOffset: '+08:00', peaks: [{ from: '15:15', to: '16:00' }], levels: [24 numbers] }.
+export const QUARTER_HOURS = Array.from({ length: 97 }, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`) // 00:00 … 24:00
+/** "15:15" → "3:15 PM"; "24:00" → "12:00 AM". */
+export function quarterLabel(time) {
+  const [h, m] = time.split(':').map(Number)
+  const hour = h % 24
+  return `${hour % 12 === 0 ? 12 : hour % 12}:${String(m).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`
+}
 export const BREAKDOWNS = [
-  { key: 'activeTimes', api: 'active_times', label: 'When followers are most active', labels: { youtube: 'When your viewers are on YouTube' }, kind: 'times', platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'topCountries', api: 'top_countries', label: 'Top countries', kind: 'ranked', places: 'countries', platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'topCities', api: 'top_cities', label: 'Top cities', kind: 'ranked', places: 'cities', platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'maybe' } },
-  { key: 'topLanguages', api: 'top_languages', label: 'Top languages', kind: 'ranked', platforms: { tiktok: 'maybe', youtube: 'maybe' } },
+  { key: 'activeTimes', api: 'active_times', label: 'When followers are most active', labels: { youtube: 'When your viewers are on YouTube' }, kind: 'times', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
+  { key: 'topCountries', api: 'top_countries', label: 'Top countries', kind: 'ranked', places: 'countries', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
+  { key: 'topCities', api: 'top_cities', label: 'Top cities', kind: 'ranked', places: 'cities', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'maybe' } },
+  { key: 'topLanguages', api: 'top_languages', label: 'Top languages', kind: 'ranked', platforms: { tiktok: 'legacy', youtube: 'maybe' } },
   { key: 'ageRanges', api: 'age_ranges', label: 'Age ranges', kind: 'shares', options: [
     { id: '13-17', label: '13–17' }, { id: '18-24', label: '18–24' }, { id: '25-34', label: '25–34' }, { id: '35-44', label: '35–44' },
     { id: '45-54', label: '45–54' }, { id: '55-64', label: '55–64' }, { id: '65+', label: '65+' },
-  ], platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'gender', api: 'gender', label: 'Gender', kind: 'shares', options: [
-    { id: 'women', label: 'Women' }, { id: 'men', label: 'Men' }, { id: 'other', label: 'Other / not specified' },
-  ], platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
+  ], platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
+  { key: 'gender', api: 'gender', label: 'Gender', kind: 'shares', options: GENDERS, platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
   { key: 'viewsByContentType', api: 'views_by_content_type', label: 'Views by content type', kind: 'shares', options: [
     { id: 'reels', label: 'Reels' }, { id: 'stories', label: 'Stories' }, { id: 'posts', label: 'Posts' }, { id: 'videos', label: 'Videos' }, { id: 'live', label: 'Live' },
   ], optionsByPlatform: { youtube: [{ id: 'videos', label: 'Videos' }, { id: 'shorts', label: 'Shorts' }, { id: 'live', label: 'Live' }, { id: 'posts', label: 'Posts' }] },
@@ -102,9 +162,24 @@ export const BREAKDOWNS = [
   { key: 'interactionsByContentType', api: 'interactions_by_content_type', label: 'Interactions by content type', kind: 'matrix', options: [
     { id: 'reels', label: 'Reels' }, { id: 'stories', label: 'Stories' }, { id: 'posts', label: 'Posts' }, { id: 'videos', label: 'Videos' }, { id: 'live', label: 'Live' },
   ], columns: INTERACTIONS, platforms: { instagram: 'yes' } },
+  // TikTok, laid out like its analytics tabs.
+  { key: 'trafficSources', api: 'traffic_sources', label: 'Traffic sources', kind: 'shares', options: [
+    { id: 'for_you', label: 'For You' }, { id: 'search', label: 'Search' }, { id: 'profile', label: 'Personal profile' }, { id: 'following', label: 'Following' }, { id: 'sound', label: 'Sound' },
+  ], section: TT_OVERVIEW, platforms: { tiktok: 'yes' } },
+  { key: 'searchQueries', api: 'search_queries', label: 'Search queries', kind: 'ranked', section: TT_OVERVIEW, platforms: { tiktok: 'yes' } },
+  { key: 'viewerGender', api: 'viewer_gender', label: 'Viewer gender', kind: 'shares', options: GENDERS, section: TT_VIEWERS, platforms: { tiktok: 'yes' } },
+  { key: 'viewerAge', api: 'viewer_age', label: 'Viewer age', kind: 'shares', options: TIKTOK_AGES, section: TT_VIEWERS, platforms: { tiktok: 'yes' } },
+  { key: 'viewerCountries', api: 'viewer_countries', label: 'Viewer locations (countries)', kind: 'ranked', places: 'countries', section: TT_VIEWERS, platforms: { tiktok: 'yes' } },
+  { key: 'viewerActiveTimes', api: 'viewer_active_times', label: 'When viewers are most active (last 7 days)', kind: 'clock', section: TT_VIEWERS, platforms: { tiktok: 'yes' } },
+  { key: 'followerGender', api: 'follower_gender', label: 'Follower gender', kind: 'shares', options: GENDERS, section: TT_FOLLOWERS, platforms: { tiktok: 'yes' } },
+  { key: 'followerAge', api: 'follower_age', label: 'Follower age', kind: 'shares', options: TIKTOK_AGES, section: TT_FOLLOWERS, platforms: { tiktok: 'yes' } },
+  { key: 'followerCountries', api: 'follower_countries', label: 'Follower locations (countries)', kind: 'ranked', places: 'countries', section: TT_FOLLOWERS, platforms: { tiktok: 'yes' } },
+  { key: 'followerActiveTimes', api: 'follower_active_times', label: 'When followers are most active', kind: 'clock', section: TT_FOLLOWERS, platforms: { tiktok: 'yes' } },
 ]
 export const BREAKDOWN = Object.fromEntries(BREAKDOWNS.map((item) => [item.key, item]))
-/** The cards an account's platform has, with that platform's label, options and availability. */
+/** The cards to ask for on a platform (not legacy ones), plus any legacy ones a snapshot being corrected has. */
+export const inputBreakdownsFor = (platform, existing = {}) => breakdownsFor(platform).filter((card) => card.availability !== 'legacy' || existing[card.key] !== undefined)
+/** The cards an account's platform has (legacy ones too, so saved values are kept), with that platform's label, options and availability. */
 export const breakdownsFor = (platform) => BREAKDOWNS.filter((item) => item.platforms[platform])
   .map((item) => ({ ...item, ...item.byPlatform?.[platform], label: item.labels?.[platform] || item.label, options: item.optionsByPlatform?.[platform] || item.options, availability: item.platforms[platform] }))
 
@@ -162,6 +237,29 @@ export function checkBreakdown(card, raw, { strict = true } = {}) {
       }
     }
     return { value: Object.keys(out).length ? out : null }
+  }
+  if (card.kind === 'clock') {
+    if (typeof raw !== 'object' || Array.isArray(raw)) return { error: `${card.label}: send { "utc_offset": "+08:00", "peaks": [{ "from": "15:15", "to": "16:00" }] }.` }
+    const utcOffset = raw.utcOffset ?? raw.utc_offset ?? ''
+    if (utcOffset && !UTC_OFFSETS.includes(utcOffset)) return { error: `${card.label}: the time zone must be one the apps list, like +08:00 (GMT+8).` }
+    const peaks = []
+    for (const item of Array.isArray(raw.peaks) ? raw.peaks : []) {
+      if (!item || typeof item !== 'object') return { error: `${card.label}: each peak is { "from": "15:15", "to": "16:00" }.` }
+      if (!item.from && !item.to) continue
+      if (!QUARTER_HOURS.slice(0, 96).includes(item.from) || !QUARTER_HOURS.slice(1).includes(item.to)) return { error: `${card.label}: times are on the quarter hour, like 15:15 (24:00 is midnight at the end of the day).` }
+      if (item.to <= item.from) return { error: `${card.label}: ${quarterLabel(item.to)} is before ${quarterLabel(item.from)}.` }
+      peaks.push({ from: item.from, to: item.to })
+    }
+    peaks.sort((a, b) => a.from.localeCompare(b.from))
+    for (let i = 1; i < peaks.length; i += 1) if (peaks[i].from < peaks[i - 1].to) return { error: `${card.label}: two peaks overlap (${quarterLabel(peaks[i].from)}).` }
+    if (peaks.length > TIME_ROWS_MAX) return { error: `${card.label}: at most ${TIME_ROWS_MAX} peaks.` }
+    let levels = null
+    if (raw.levels !== undefined && raw.levels !== null) {
+      if (!Array.isArray(raw.levels) || raw.levels.length !== 24) return { error: `${card.label}: the histogram has 24 hourly bars.` }
+      if (raw.levels.some((bar) => bar !== null && (typeof bar !== 'number' || !Number.isFinite(bar) || bar < 0 || bar > 100))) return { error: `${card.label}: each bar is a % of the tallest bar, from 0 to 100.` }
+      if (raw.levels.some((bar) => bar !== null)) levels = raw.levels.map((bar) => (bar === null ? null : Math.round(bar)))
+    }
+    return { value: peaks.length || levels ? { ...(utcOffset && { utcOffset }), peaks, ...(levels && { levels }) } : null }
   }
   if (card.kind === 'ranked') {
     if (!Array.isArray(raw)) return { error: `${card.label}: send a list like [{ "name": "Singapore", "percent": 22 }].` }
@@ -279,7 +377,7 @@ function cleanMetrics(raw, platform) {
   const out = {}
   if (!raw || typeof raw !== 'object') return out
   for (const metric of metricsFor(platform)) {
-    const result = checkMetric(metric, raw[metric.key])
+    const result = checkAccountMetric(metric, raw[metric.key])
     if (!result.error && result.value !== null) out[metric.key] = result.value
   }
   return out
