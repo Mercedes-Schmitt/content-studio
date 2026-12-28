@@ -3,7 +3,7 @@
   "info": {
     "title": "Content Studio API",
     "version": "1.0.0",
-    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas.\n\nAn idea can be for any number of platforms (platforms: a list of ids, e.g. [\"tiktok\", \"blog\"]); it is still one idea with one phase, post date, caption, script and shot list. The older single \"platform\" field is still accepted on writes (deprecated) and never removes a platform.\n\nEach platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.\n\nPerformance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea's other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Several snapshots across ideas can be recorded together with POST /api/v1/analytics/snapshots (one preview and approval, all or nothing). Deleting a snapshot is done on the website.\n\nBlog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata)."
+    "description": "Private API for reading and developing content ideas in Content Studio (content.actuallyonmymind.com).\n\nAuthentication: `Authorization: Bearer csk_...` (an integration token; see docs/api/README.md).\n\nWrites are two steps: send with \"mode\": \"preview\" (nothing changes; you get the result and a preview_token valid 15 minutes), show it to the person, and only after they approve send the same request with \"mode\": \"commit\", the preview_token and \"user_approved\": true.\n\nA credential or a preview_token is never approval on its own.\n\nNot supported: deleting ideas, renaming or deleting series, publishing to social media.\n\nRequests are limited to 256 KB and 120 per minute per credential.\n\nOptional text fields left empty are omitted from list summaries and null in full ideas.\n\nAn idea can be for any number of platforms (platforms: a list of ids, e.g. [\"tiktok\", \"blog\"]); it is still one idea with one phase, post date, caption, script and shot list. The older single \"platform\" field is still accepted on writes (deprecated) and never removes a platform.\n\nEach platform has its own publication details (publications: status, published_date, url). Update one platform at a time without touching the others; publication_status shows the idea as a whole (posted, partially-posted, scheduled or not-posted). Reports use published dates, not target post dates.\n\nPerformance analytics are recorded per platform as snapshots (GET/POST /api/v1/content-ideas/{id}/analytics, PATCH .../analytics/{snapshot_id}), separately from the idea's other fields. Only a platform marked posted with a published date can have them; each snapshot keeps when the numbers were read (captured_at) apart from when it was entered (created_at). Snapshots are kept as history: they are cumulative readings, so compare them, never add them up. Publishing changes that would leave analytics invalid (unposting, a later published date, removing the platform) are refused with 409 analytics_conflict. Several snapshots across ideas can be recorded together with POST /api/v1/analytics/snapshots (one preview and approval, all or nothing). Deleting a snapshot is done on the website.\n\nBlog articles (the stories themselves, in the site repo) are listed read-only by GET /api/v1/blog-articles: status (draft, scheduled, published), dates, what blocks a draft, and the linked idea. Publishing or scheduling an article is done on the website.\n\nBlog ideas use the same fields and phases as any other idea. On an idea only for the blog, caption holds the article draft and script the article outline (see field_labels in GET /api/v1/content-metadata)."
   },
   "servers": [
     {
@@ -2745,6 +2745,50 @@
         }
       }
     },
+    "/api/v1/blog-articles": {
+      "get": {
+        "operationId": "listBlogArticles",
+        "summary": "Blog articles in the site repo: drafts, scheduled and published stories with their dates, what still blocks a draft, and the linked idea. Read-only.",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Comma-separated: draft, scheduled, published. Default: all.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlogArticleList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "429": {
+            "$ref": "#/components/responses/E429"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          }
+        }
+      }
+    },
     "/api/v1/content-metadata": {
       "get": {
         "operationId": "getContentMetadata",
@@ -3644,6 +3688,123 @@
                   "null"
                 ],
                 "format": "date"
+              }
+            }
+          }
+        }
+      },
+      "BlogArticleList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "timezone",
+          "items"
+        ],
+        "properties": {
+          "timezone": {
+            "type": "string",
+            "description": "The time zone publish_at is in."
+          },
+          "items": {
+            "type": "array",
+            "description": "Unpublished first (oldest date first), then published (newest first).",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "slug",
+                "title",
+                "status",
+                "url",
+                "date",
+                "publish_at",
+                "needs_fact_check",
+                "ready",
+                "blocking",
+                "linked_idea"
+              ],
+              "properties": {
+                "slug": {
+                  "type": "string",
+                  "description": "The story’s file name; the same value as an idea’s publishing.blog_article.slug."
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "draft",
+                    "scheduled",
+                    "published"
+                  ],
+                  "description": "draft: not published and no publish time; scheduled: publishes automatically at publish_at; published: live."
+                },
+                "url": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The live address; null until published."
+                },
+                "date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The story’s date (YYYY-MM-DD): the published date once live, otherwise the date in the draft."
+                },
+                "publish_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Scheduled publish time (YYYY-MM-DDTHH:MM, in timezone); null unless scheduled."
+                },
+                "needs_fact_check": {
+                  "type": "boolean",
+                  "description": "The facts still need confirming before publishing (always false once published)."
+                },
+                "ready": {
+                  "type": "boolean",
+                  "description": "Nothing in blocking (always true once published)."
+                },
+                "blocking": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "What still stops a draft being published, e.g. \"2 photo placeholders left\"."
+                },
+                "linked_idea": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "ref",
+                    "title"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "ref": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  }
+                }
               }
             }
           }

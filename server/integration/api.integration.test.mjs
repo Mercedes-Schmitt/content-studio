@@ -6,16 +6,20 @@ import { readFileSync } from 'node:fs'
 import { handle } from '../router.mjs'
 import { createFakeSupabase } from '../testing/fakeSupabase.mjs'
 import { validate } from '../testing/schemaCheck.mjs'
+import { fakeGithub, story } from '../testing/fakeGithub.mjs'
 
 const spec = JSON.parse(readFileSync(new URL('../../docs/api/openapi.json', import.meta.url), 'utf8'))
 
-async function setup({ before } = {}) {
+async function setup({ before, github } = {}) {
   const fake = await createFakeSupabase({ before })
   const adminId = await fake.addAdmin('me@example.com')
   const write = (await fake.issueToken('me@example.com', 'write')).token
   const read = (await fake.issueToken('me@example.com', 'read')).token
   let clock = Date.parse('2026-12-20T10:00:00Z')
-  const api = { fetchImpl: fake.fetchImpl, now: () => clock }
+  // A fake GitHub (the site repo's stories) when given; everything else goes to the fake database.
+  const fetchImpl = github ? (input, init) => (new URL(typeof input === 'string' ? input : input.url).host === 'api.github.com' ? github.fetchImpl(input, init) : fake.fetchImpl(input, init)) : fake.fetchImpl
+  const env = github ? { ...fake.env, ...github.readOnlyEnv } : fake.env
+  const api = { fetchImpl, now: () => clock }
   const tick = (ms) => { clock += ms }
 
   // The external API, as ChatGPT would call it.
@@ -25,7 +29,7 @@ async function setup({ before } = {}) {
       headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }), ...headers },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     })
-    const response = await handle(request, fake.env, { api })
+    const response = await handle(request, env, { api })
     return { status: response.status, body: await response.json() }
   }
   // Preview, then commit the same request (as the client must, after the person approves).
@@ -1112,4 +1116,47 @@ test('per-post additions through the API: publication time, Reel distribution, p
   assert.deepEqual(fix.preview.body.changes.map((c) => [c.field, c.current, c.proposed]), [['scope', 'facebook-instagram', 'instagram']])
   const list = (await call(`${base}?platform=ig-reel`)).body.platforms[0]
   assert.deepEqual([list.published_time, list.snapshots[0].scope], ['18:30', 'instagram'])
+})
+
+test('blog articles through the API: drafts, scheduled and published stories with the linked idea, read-only, nothing secret', async () => {
+  const github = fakeGithub({
+    'old-draft.mdx': story({ title: '"Old draft"', date: '2026-11-01', draft: 'true', needs_verification: 'true' }, '<Todo>fill</Todo> <PhotoSlot /> <PhotoSlot />'),
+    'soon.mdx': story({ title: '"Coming soon"', description: '"x"', date: '2026-12-01', publishAt: '"2026-12-30T09:00"', draft: 'true', needs_verification: 'false' }),
+    'kyoto.mdx': story({ title: '"Kyoto"', description: '"x"', date: '2026-12-10', draft: 'false' }),
+    'bali.mdx': story({ title: '"Bali"', description: '"x"', date: '2026-12-20', draft: 'false' }),
+  })
+  const { call, approve, site, tokens } = await setup({ github })
+  const created = await approve('/api/v1/content-ideas', 'POST', { title: 'Kyoto article', platforms: ['blog'] })
+  const id = created.commit.body.created[0].id
+  const card = (await site('/api/planner')).body.cards.find((item) => item.id === id)
+  assert.equal((await site('/api/planner', { method: 'PUT', body: { save: [{ ...card, article: 'kyoto' }], remove: [] } })).status, 200)
+
+  const all = await call('/api/v1/blog-articles', { token: tokens.read })
+  assert.equal(all.status, 200)
+  conforms('/api/v1/blog-articles', 'get', 200, all.body)
+  assert.equal(all.body.timezone, 'Asia/Singapore')
+  assert.deepEqual(all.body.items.map((item) => [item.slug, item.status]), [['old-draft', 'draft'], ['soon', 'scheduled'], ['bali', 'published'], ['kyoto', 'published']])
+  const [old, soon, , kyoto] = all.body.items
+  assert.deepEqual(old, { slug: 'old-draft', title: 'Old draft', status: 'draft', url: null, date: '2026-11-01', publish_at: null, needs_fact_check: true, ready: false, blocking: ['No description', '1 “To fill” mark left', '2 photo placeholders left'], linked_idea: null })
+  assert.equal(soon.publish_at, '2026-12-30T09:00')
+  assert.equal(soon.ready, true)
+  assert.equal(kyoto.url, 'https://actuallyonmymind.com/stories/kyoto/')
+  assert.deepEqual(kyoto.linked_idea, { id, ref: created.commit.body.created[0].ref, title: 'Kyoto article' })
+  assert.doesNotMatch(JSON.stringify(all.body), /preview|token/i)
+
+  const scheduled = await call('/api/v1/blog-articles?status=scheduled,draft')
+  assert.deepEqual(scheduled.body.items.map((item) => item.slug), ['old-draft', 'soon'])
+  const wrong = await call('/api/v1/blog-articles?status=live&sort=date')
+  assert.equal(wrong.status, 400)
+  assert.deepEqual(wrong.body.error.details.map((d) => `${d.field}:${d.code}`), ['sort:unknown_parameter', 'status:invalid_value'])
+  assert.equal((await call('/api/v1/blog-articles', { token: null })).status, 401)
+  assert.equal((await call('/api/v1/blog-articles', { method: 'POST', body: {} })).status, 405)
+  assert.equal(github.commits.length, 0)
+})
+
+test('blog articles: a clear 503 when the site repo isn’t connected', async () => {
+  const { call } = await setup()
+  const response = await call('/api/v1/blog-articles')
+  assert.equal(response.status, 503)
+  assert.equal(response.body.error.code, 'not_set_up')
 })

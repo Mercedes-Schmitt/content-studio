@@ -11,6 +11,8 @@ import { modeOf, operationOf, sha256, signPreview, verifyCommit } from './previe
 import { backlogSignature, planRerank } from './backlog.mjs'
 import { findSnapshot, parseAnalyticsQuery, planAnalyticsBatch, planAnalyticsCreate, planAnalyticsUpdate, platformAnalyticsOut, snapshotOut } from './analytics.mjs'
 import { snapshotCount } from '../../shared/analytics.mjs'
+import { draftSetup, listStories } from '../drafts.mjs'
+import { articlesOut, parseArticleQuery } from './articles.mjs'
 
 export const MAX_BODY = 256 * 1024
 const BEARER = /^Bearer\s+(csk_[A-Za-z0-9_-]{20,100})$/
@@ -132,6 +134,16 @@ export async function handleApi(request, env = {}, deps = {}) {
       return reply(200, { id: row.card.id, ref: row.ref, version: row.version, timezone: timeZone, platforms: platforms.map((platform) => platformAnalyticsOut(row.card, platform, today)) })
     }
 
+    // Blog articles in the site repo (read-only): GET /api/v1/blog-articles. The credential is checked first.
+    if (method === 'GET' && path === '/api/v1/blog-articles') {
+      const query = parseArticleQuery(url.searchParams)
+      const rows = await db.read()
+      if (!draftSetup(env).read) throw new ApiError(503, 'not_set_up', 'Blog articles aren’t connected yet (the site repo isn’t set up).')
+      let stories
+      try { stories = await listStories(env, { fetchImpl }) } catch { throw new ApiError(503, 'unavailable', 'The blog articles couldn’t be read from GitHub. Try again shortly.') }
+      return reply(200, { timezone: timeZone, items: articlesOut(stories, ideasOf(rows), query) })
+    }
+
     // ---- Writes: always preview first, then commit with the person's approval ----
     // Several snapshots across ideas at once: POST /api/v1/analytics/snapshots.
     const batch = path === '/api/v1/analytics/snapshots'
@@ -140,7 +152,7 @@ export async function handleApi(request, env = {}, deps = {}) {
     const writes = (method === 'POST' && (path === '/api/v1/content-ideas' || path === '/api/v1/series' || batch || rerankPath)) || (method === 'PATCH' && one)
       || (analytics && ((method === 'POST' && !analytics[2]) || (method === 'PATCH' && analytics[2])))
     if (!writes) {
-      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || one || analytics || batch || rerankPath
+      const known = path === '/api/v1/content-ideas' || path === '/api/v1/series' || path === '/api/v1/content-metadata' || path === '/api/v1/blog-articles' || one || analytics || batch || rerankPath
       throw new ApiError(known ? 405 : 404, known ? 'method_not_allowed' : 'not_found', known ? 'That method isn’t supported here.' : 'Unknown endpoint.')
     }
     const secret = env.STUDIO_API_PREVIEW_SECRET
