@@ -3,7 +3,9 @@
 //   publications: { tiktok: { status, date, url, verified }, blog: { ... } }
 // status: not-posted | scheduled | posted. date: when it actually went out ("YYYY-MM-DD"), kept even if the status
 // changes back, so re-marking it posted restores it. url: optional link to the post. verified: false for a date that
-// was carried over from the target post date when this was introduced, until you confirm it.
+// was carried over from the target post date when this was introduced, until you confirm it. Optional, stored only
+// when set: time ("HH:MM", studio time) when it went out that day, for exact post ages; and, for an Instagram Reel,
+// distribution (regular, trial-only or trial-shared).
 //
 // The idea's Posted phase follows these: it's set when every platform is posted, and cleared when one isn't any more
 // (syncPhase). Picking the Posted phase marks every platform posted, today unless it already has a date (applyPhase).
@@ -23,6 +25,16 @@ export const IDEA_PUBLICATION_STATUSES = [
   { id: 'posted', label: 'Posted' },
 ]
 export const URL_MAX = 500
+// How an Instagram Reel was distributed: trial reels are shown to non-followers first.
+export const REEL_DISTRIBUTIONS = [
+  { id: 'regular', label: 'Regular reel' },
+  { id: 'trial-only', label: 'Trial reel only (non-followers)' },
+  { id: 'trial-shared', label: 'Trial reel, then shared to everyone' },
+]
+export const DISTRIBUTION_PLATFORM = 'ig-reel'
+const DISTRIBUTION_IDS = REEL_DISTRIBUTIONS.map((item) => item.id)
+/** A time of day: "HH:MM" (24-hour). */
+export const isTime = (value) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
 
 const PLATFORM_IDS = ids(PLATFORMS)
 const STATUS_IDS = ids(PUBLICATION_STATUSES)
@@ -56,10 +68,18 @@ export function cleanPublications(raw, platforms = raw.platforms || []) {
       date: isDate(item.date) ? item.date : '',
       url: isUrl(String(item.url || '').trim()) ? String(item.url).trim() : '',
       verified: item.verified !== false || !isDate(item.date),
+      ...(isDate(item.date) && isTime(item.time) && { time: item.time }),
+      ...(id === DISTRIBUTION_PLATFORM && DISTRIBUTION_IDS.includes(item.distribution) && { distribution: item.distribution }),
     }
     if (clean.status !== 'not-posted' || clean.date || clean.url) out[id] = clean
   }
   return out
+}
+
+/** When a platform's post went out: "YYYY-MM-DDTHH:MM" when its time is known, else "YYYY-MM-DD", else ''. */
+export function publishedAt(card, platform) {
+  const { date, time } = publicationOf(card, platform)
+  return date ? (time ? `${date}T${time}` : date) : ''
 }
 
 /** One platform's record (blank if there isn't one). */

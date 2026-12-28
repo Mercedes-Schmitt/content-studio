@@ -1,7 +1,9 @@
 // Performance analytics: snapshots of how a post is doing, recorded per platform and kept as history. Stored on the
 // idea as
 //   analytics: { tiktok: [snapshot, ...], blog: [...] }
-// snapshot: { id, capturedAt, createdAt, updatedAt, source, metrics: { views: 1200, ... }, notes }
+// snapshot: { id, capturedAt, createdAt, updatedAt, source, metrics: { views: 1200, ... }, notes, scope? }
+// scope (Instagram only): whether the numbers are Instagram's alone or Facebook and Instagram combined. Snapshots with
+// different scopes are never compared as if they measured the same thing.
 // capturedAt: when the numbers were read ("YYYY-MM-DDTHH:MM", studio time). For a screenshot, when it was taken.
 // createdAt / updatedAt: when the record was typed in or changed (ISO timestamps), kept apart from capturedAt.
 // metrics: only the ones recorded. A metric that isn't there is unknown, never zero.
@@ -15,7 +17,7 @@
 // - Publishing details that would leave analytics invalid (unposting, a later date, removing the platform) are refused
 //   until the analytics are dealt with (analyticsConflicts).
 import { PLATFORMS, ids } from './plannerFields.mjs'
-import { publicationOf } from './publishing.mjs'
+import { publicationOf, publishedAt } from './publishing.mjs'
 import { daysBetween } from './dates.mjs'
 
 const COUNT_MAX = 1_000_000_000_000
@@ -34,20 +36,30 @@ export const METRICS = [
   { key: 'totalWatch', api: 'total_watch_time_seconds', label: 'Total watch time', unit: 'seconds', max: 100_000_000_000, group: 'watch' },
   { key: 'duration', api: 'video_duration_seconds', label: 'Video duration', unit: 'seconds', max: 86_400, group: 'watch' },
   { key: 'skipRate', api: 'skip_rate_percent', label: 'Skip rate', unit: 'percent', group: 'watch' },
+  { key: 'retention3s', api: 'retention_3s_percent', label: 'First 3-second retention', short: '3-sec retention', unit: 'percent', group: 'watch' },
+  { key: 'completionRate', api: 'completion_rate_percent', label: 'Completion rate', unit: 'percent', group: 'watch' },
   { key: 'followersGained', api: 'followers_gained', label: 'Followers gained', unit: 'count', group: 'followers' },
+  { key: 'linkClicks', api: 'link_clicks', label: 'Link clicks', unit: 'count', group: 'followers' },
 ]
 export const METRIC = Object.fromEntries(METRICS.map((metric) => [metric.key, metric]))
 export const METRIC_GROUPS = [
   { id: 'reach', label: 'Reach' },
   { id: 'engagement', label: 'Engagement' },
   { id: 'watch', label: 'Watch time' },
-  { id: 'followers', label: 'Followers' },
+  { id: 'followers', label: 'Followers and clicks' },
 ]
 // Where the numbers came from. Automatic integrations would be added here later.
 export const SOURCES = [
   { id: 'manual', label: 'Typed in' },
   { id: 'screenshot', label: 'From a screenshot' },
 ]
+// Instagram's numbers can be its own or combined with Facebook's (a crossposted reel): which one a snapshot holds.
+export const SCOPES = [
+  { id: 'instagram', label: 'Instagram only' },
+  { id: 'facebook-instagram', label: 'Facebook + Instagram combined' },
+]
+export const SCOPED_PLATFORMS = ['ig-reel', 'ig-post']
+const SCOPE_IDS = SCOPES.map((scope) => scope.id)
 export const NOTES_MAX = 2000
 export const SNAPSHOTS_MAX = 500 // per platform, far more than anyone records by hand
 
@@ -110,6 +122,7 @@ export function cleanAnalytics(raw) {
         source: SOURCE_IDS.includes(item.source) ? item.source : 'manual',
         metrics: cleanMetrics(item.metrics),
         notes: text(item.notes, NOTES_MAX),
+        ...(SCOPED_PLATFORMS.includes(platform) && SCOPE_IDS.includes(item.scope) && { scope: item.scope }),
       })
     }
     list.sort((a, b) => a.capturedAt.localeCompare(b.capturedAt) || a.createdAt.localeCompare(b.createdAt))
@@ -139,7 +152,23 @@ export function postAge(card, platform, capturedAt) {
   const { date } = publicationOf(card, platform)
   return date && isDateTime(capturedAt) ? daysBetween(date, capturedAt.slice(0, 10)) : null
 }
-export const ageLabel = (days) => (days === null || days === undefined ? '' : days === 0 ? 'posting day' : `${days} day${days === 1 ? '' : 's'} after posting`)
+/**
+ * How old the post was in whole hours, when its publication time is known (otherwise null). Never below 0.
+ */
+export function postAgeHours(card, platform, capturedAt) {
+  const at = publishedAt(card, platform)
+  if (at.length !== 16 || !isDateTime(capturedAt)) return null
+  const hours = (Date.parse(`${capturedAt}:00Z`) - Date.parse(`${at}:00Z`)) / 3_600_000
+  return Math.max(0, Math.floor(hours))
+}
+/** For people: hours in the first two days when the time is known ("5 hours after posting"), otherwise days. */
+export function ageLabel(days, hours = null) {
+  if (hours !== null && hours !== undefined && hours < 48) return hours === 0 ? 'within the first hour' : `${hours} hour${hours === 1 ? '' : 's'} after posting`
+  return days === null || days === undefined ? '' : days === 0 ? 'posting day' : `${days} day${days === 1 ? '' : 's'} after posting`
+}
+export const scopeLabel = (scope) => SCOPES.find((item) => item.id === scope)?.label || ''
+/** Whether two snapshots measure the same thing (the same scope, or neither has one). */
+export const sameScope = (a, b) => (a?.scope || '') === (b?.scope || '')
 
 const sameValues = (a, b) => JSON.stringify(a.metrics) === JSON.stringify(b.metrics) && a.notes === b.notes
 
@@ -155,10 +184,13 @@ export function snapshotProblems(card, platform, snapshot, { now, replacing = nu
   const allowed = eligibility(card, platform, today)
   if (!allowed.eligible) { add('platform', allowed.code, allowed.reason); return problems }
   const { date } = publicationOf(card, platform)
+  const at = publishedAt(card, platform)
   if (!isDateTime(snapshot.capturedAt)) add('captured_at', 'invalid_date', 'The capture time must be a date and time like 2026-12-22T14:30.')
-  else if (snapshot.capturedAt.slice(0, 10) < date) add('captured_at', 'before_publication', `The capture time can’t be before the post was published (${date}).`)
+  else if (snapshot.capturedAt.slice(0, 10) < date || (at.length === 16 && snapshot.capturedAt < at)) add('captured_at', 'before_publication', `The capture time can’t be before the post was published (${at.replace('T', ' ')}).`)
   else if (snapshot.capturedAt > now) add('captured_at', 'future_date', 'The capture time can’t be in the future.')
   if (!Object.keys(snapshot.metrics || {}).length && !snapshot.notes) add('metrics', 'empty', 'Record at least one number or a note.')
+  if (snapshot.scope && !SCOPED_PLATFORMS.includes(platform)) add('scope', 'not_applicable', 'Scope is only for Instagram (Instagram only, or Facebook + Instagram combined).')
+  else if (snapshot.scope && !SCOPE_IDS.includes(snapshot.scope)) add('scope', 'invalid_value', `scope must be one of: ${SCOPE_IDS.join(', ')}.`)
   if (!problems.length) {
     const others = (card.analytics?.[platform] || []).filter((item) => item.id !== replacing)
     const sameTime = others.find((item) => item.capturedAt === snapshot.capturedAt)
@@ -191,22 +223,24 @@ export const RATES = [
   { id: 'share_rate', label: 'Share rate', parts: ['shares'], denominator: 'views', formula: 'shares ÷ views' },
   { id: 'follower_conversion', label: 'Follower conversion', parts: ['followersGained'], denominator: 'views', formula: 'followers gained ÷ views' },
   { id: 'average_percent_watched', label: 'Average % watched', parts: ['avgWatch'], denominator: 'duration', formula: 'average watch time ÷ video duration' },
+  { id: 'engagement_rate_by_reach', label: 'Engagement rate by reach', parts: ENGAGEMENT, denominator: 'reach', formula: '(likes + comments + shares + saves) ÷ accounts reached' },
+  { id: 'utility_actions_per_1000', label: 'Utility actions per 1,000 views', parts: ['saves', 'shares'], denominator: 'views', scale: 1000, unit: 'per_1000_views', formula: '(saves + shares) ÷ views × 1,000' },
 ]
 const lower = (key) => METRIC[key].label.toLowerCase()
 
 /**
- * The rates that can be worked out from one snapshot's metrics. Each: { id, label, formula, denominator, value, reason }.
- * value is a percentage (2 decimals), or null with a reason when a number is missing or the denominator is zero.
- * Average % watched can be over 100 when people rewatch.
+ * The rates that can be worked out from one snapshot's metrics. Each: { id, label, formula, denominator, unit, value,
+ * reason }. unit is percent (value is a percentage) or per_1000_views; value has 2 decimals, or is null with a reason
+ * when a number is missing or the denominator is zero. Average % watched can be over 100 when people rewatch.
  */
 export function calculatedRates(metrics = {}) {
   return RATES.map((rate) => {
     const missing = [...rate.parts, rate.denominator].filter((key) => metrics[key] === undefined || metrics[key] === null)
-    const base = { id: rate.id, label: rate.label, formula: rate.formula, denominator: METRIC[rate.denominator].api }
+    const base = { id: rate.id, label: rate.label, formula: rate.formula, denominator: METRIC[rate.denominator].api, unit: rate.unit || 'percent' }
     if (missing.length) return { ...base, value: null, reason: `Needs ${missing.map(lower).join(', ')}.` }
     if (metrics[rate.denominator] === 0) return { ...base, value: null, reason: `${METRIC[rate.denominator].label} is 0, so this can’t be worked out.` }
     const top = rate.parts.reduce((sum, key) => sum + metrics[key], 0)
-    return { ...base, value: Math.round((top / metrics[rate.denominator]) * 10_000) / 100, reason: '' }
+    return { ...base, value: Math.round((top / metrics[rate.denominator]) * (rate.scale || 100) * 100) / 100, reason: '' }
   })
 }
 
@@ -224,11 +258,13 @@ export function analyticsConflicts(card) {
     const name = platformName(platform)
     const count = `${list.length} analytics snapshot${list.length === 1 ? '' : 's'}`
     const publication = publicationOf(card, platform)
-    const earliest = list.reduce((min, item) => (item.capturedAt < min ? item.capturedAt : min), list[0].capturedAt).slice(0, 10)
+    const earliestAt = list.reduce((min, item) => (item.capturedAt < min ? item.capturedAt : min), list[0].capturedAt)
+    const earliest = earliestAt.slice(0, 10)
+    const at = publishedAt(card, platform)
     if (!(card.platforms || []).includes(platform)) problems.push({ platform, code: 'platform_removed', message: `${name} has ${count}. Delete them under Performance on the idea page before removing ${name}.` })
     else if (publication.status !== 'posted') problems.push({ platform, code: 'not_posted', message: `${name} has ${count}, so it has to stay Posted. Delete them under Performance on the idea page first.` })
     else if (!publication.date) problems.push({ platform, code: 'no_published_date', message: `${name} has ${count}, so it needs a published date.` })
-    else if (publication.date > earliest) problems.push({ platform, code: 'published_after_analytics', message: `${name}’s published date can’t be after its earliest analytics snapshot (${earliest}).` })
+    else if (publication.date > earliest || (at.length === 16 && at > earliestAt)) problems.push({ platform, code: 'published_after_analytics', message: `${name}’s published date and time can’t be after its earliest analytics snapshot (${earliestAt.replace('T', ' ')}).` })
   }
   return problems
 }

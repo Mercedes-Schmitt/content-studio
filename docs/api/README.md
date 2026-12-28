@@ -129,6 +129,12 @@ Content-Type: application/json
   never add them up. Recording analytics never changes the idea's other fields and doesn't need `expected_version`.
 - Publishing changes that would leave analytics invalid (unposting a platform, a published date after its earliest
   snapshot, removing the platform) are refused with 409 `analytics_conflict`. Delete the snapshots on the website first.
+- Per-post details (Dec 27): each publication can have `published_time` (HH:MM, studio time; post ages then come in
+  hours, `post_age_hours`) and, for `ig-reel`, `distribution` (`regular`, `trial-only`, `trial-shared`). Ideas can have
+  `production_hours`. Instagram snapshots can have `scope` (`instagram` or `facebook-instagram`); never compare snapshots
+  with different scopes. New optional metrics: `retention_3s_percent`, `completion_rate_percent`, `link_clicks`. New
+  calculated rates: `engagement_rate_by_reach` and `utility_actions_per_1000`; each rate now has `value` and `unit`
+  (`percent` or `per_1000_views`), and `value_percent` stays for percentages.
 - Backlog ranking: `POST /backlog/rank` with `{ "moves": [{ "idea": "IDEA-012", "position": 1 }, ...] }` puts each idea at
   an exact position (1 = top) in the active backlog: ideas not yet posted on all their platforms. Fully posted ideas
   aren't ranked (their `rank` is null) and can't be moved. Other ideas keep their relative order and shift around the

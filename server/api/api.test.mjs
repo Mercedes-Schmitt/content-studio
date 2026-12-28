@@ -309,7 +309,7 @@ test('publications: update one platform at a time; others untouched; partial sta
   const idea = pubRow({ id: 'a', platforms: ['tiktok', 'ig-reel', 'blog'], phase: 'production' })
   const one = planUpdate({ expected_version: 1, publications: [{ platform: 'tiktok', status: 'posted' }] }, idea, [idea], pubOpts)
   assert.deepEqual(one.changes.map((change) => change.change_id), ['publications.tiktok'])
-  assert.deepEqual(one.changes[0].proposed, { platform: 'tiktok', status: 'posted', published_date: '2026-12-22', url: null, date_verified: true })
+  assert.deepEqual(one.changes[0].proposed, { platform: 'tiktok', status: 'posted', published_date: '2026-12-22', published_time: null, url: null, date_verified: true })
   assert.deepEqual(one.card.publications, { tiktok: { status: 'posted', date: '2026-12-22', url: '', verified: true } })
   assert.equal(one.card.phase, 'production') // partly posted: the creative phase stays
 
@@ -362,8 +362,8 @@ test('publications: created with an idea, shown in full ideas and summaries, and
   assert.equal(summary(rows[0]).publication_status, 'partially-posted')
   const full = detail(rows[0], {})
   assert.deepEqual(full.publishing.publications, [
-    { platform: 'tiktok', status: 'posted', published_date: '2026-11-01', url: null, date_verified: true, analytics_snapshots: 0 },
-    { platform: 'ig-reel', status: 'not-posted', published_date: null, url: null, date_verified: null, analytics_snapshots: 0 },
+    { platform: 'tiktok', status: 'posted', published_date: '2026-11-01', published_time: null, url: null, date_verified: true, analytics_snapshots: 0 },
+    { platform: 'ig-reel', status: 'not-posted', published_date: null, published_time: null, url: null, distribution: null, date_verified: null, analytics_snapshots: 0 },
   ])
   assert.equal(full.publishing.publication_status, 'partially-posted')
   const ids = (qs) => listIdeas(rows, parseListQuery(new URLSearchParams(qs)), {}).items.map((r) => r.card.id).sort()

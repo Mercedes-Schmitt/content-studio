@@ -5,7 +5,7 @@ import { EFFORTS, FOOTAGE, LIMITS, PHASES, PILLARS, PLATFORMS, PRIORITIES, TYPES
 import { shotProgress } from '../../shared/ideaBank.mjs'
 import { METRICS, SOURCES, snapshotCount } from '../../shared/analytics.mjs'
 import { articleUrl } from '../../shared/articles.mjs'
-import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, URL_MAX, ideaPublicationStatus, isUrl, publicationsOf } from '../../shared/publishing.mjs'
+import { DISTRIBUTION_PLATFORM, IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, REEL_DISTRIBUTIONS, URL_MAX, ideaPublicationStatus, isTime, isUrl, publicationsOf } from '../../shared/publishing.mjs'
 
 // group: where the field sits in a full idea. creative: holds writing that a replace would lose. append: can be
 // added to with "append" instead of replaced. clearable: may be set to null to clear it.
@@ -25,6 +25,8 @@ export const IDEA_FIELDS = [
   { name: 'footage_status', key: 'footage', group: 'production', type: 'enum', values: ids(FOOTAGE) },
   { name: 'shot_list', key: 'shots', group: 'production', type: 'shots', max: LIMITS.shot, maxItems: LIMITS.shots, creative: true, append: true },
   { name: 'notes', key: 'notes', group: 'production', type: 'string', max: LIMITS.notes, creative: true, append: true },
+  // Hours spent making it (filming, editing, writing), to weigh effort against results.
+  { name: 'production_hours', key: 'productionHours', group: 'production', type: 'number', min: 0, max: 1000 },
   { name: 'platforms', key: 'platforms', group: 'publishing', type: 'enums', values: ids(PLATFORMS), append: true },
   // Per-platform publication details (status, published date, link). Updated per platform, never replaced as a whole:
   // see checkPublications and planUpdate. custom: not handled by the generic set/replace code.
@@ -51,7 +53,7 @@ export class ApiError extends Error {
 }
 export const fieldError = (field, code, message) => ({ field, code, message })
 
-const blankOf = (field) => (['strings', 'enums', 'shots'].includes(field.type) ? [] : '')
+const blankOf = (field) => (['strings', 'enums', 'shots'].includes(field.type) ? [] : field.type === 'number' ? null : '')
 const isBlank = (value) => (Array.isArray(value) ? value.length === 0 : value === '' || value === null || value === undefined)
 const isDate = (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value
 
@@ -80,6 +82,9 @@ export function checkValue(field, raw, path, context = {}) {
     case 'date':
       if (typeof raw !== 'string' || !isDate(raw)) return bad('invalid_date', `${field.name} must be a date like 2027-01-31.`)
       return { value: raw }
+    case 'number':
+      if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < field.min || raw > field.max) return bad('invalid_value', `${field.name} must be a number from ${field.min} to ${field.max}.`)
+      return { value: Math.round(raw * 100) / 100 }
     case 'series':
       if (typeof raw !== 'string' || !raw.trim()) return bad('invalid_type', 'series_id must be a series id (see GET /api/v1/content-metadata) or null.')
       if (context.seriesIds && !context.seriesIds.has(raw.trim())) return bad('unknown_series', 'No series has that id. Create it first with POST /api/v1/series.')
@@ -131,7 +136,7 @@ export function checkPublications(raw, path, { platforms, today }) {
   raw.forEach((item, index) => {
     const at = `${path}[${index}]`
     if (!item || typeof item !== 'object' || Array.isArray(item)) { bad(at, 'invalid_type', 'Each publication must be an object.'); return }
-    for (const key of Object.keys(item)) if (!['platform', 'status', 'published_date', 'url'].includes(key)) bad(`${at}.${key}`, 'unknown_field', 'Supported: platform, status, published_date, url.')
+    for (const key of Object.keys(item)) if (!['platform', 'status', 'published_date', 'published_time', 'url', 'distribution'].includes(key)) bad(`${at}.${key}`, 'unknown_field', 'Supported: platform, status, published_date, published_time, url, distribution.')
     if (!ids(PLATFORMS).includes(item.platform)) { bad(`${at}.platform`, 'invalid_value', `platform must be one of: ${ids(PLATFORMS).join(', ')}.`); return }
     if (!platforms.includes(item.platform)) { bad(`${at}.platform`, 'not_a_platform', `This idea isn't for ${item.platform}. Add it to platforms first (or in the same request).`); return }
     if (seen.has(item.platform)) { bad(`${at}.platform`, 'duplicate', 'Each platform can only be listed once.'); return }
@@ -147,13 +152,25 @@ export function checkPublications(raw, path, { platforms, today }) {
       else if (item.published_date > today) bad(`${at}.published_date`, 'future_date', `published_date can't be after today (${today}). Use status "scheduled" for a planned post.`)
       else changes.date = item.published_date
     }
+    if ('published_time' in item) {
+      if (item.published_time === null) changes.time = ''
+      else if (!isTime(item.published_time)) bad(`${at}.published_time`, 'invalid_time', 'published_time must be a time of day like 18:30 (24-hour, studio time), or null.')
+      else changes.time = item.published_time
+    }
+    if ('distribution' in item) {
+      const allowed = REEL_DISTRIBUTIONS.map((d) => d.id)
+      if (item.platform !== DISTRIBUTION_PLATFORM) bad(`${at}.distribution`, 'not_applicable', 'distribution is only for ig-reel (regular, trial-only or trial-shared).')
+      else if (item.distribution === null) changes.distribution = ''
+      else if (!allowed.includes(item.distribution)) bad(`${at}.distribution`, 'invalid_value', `distribution must be one of: ${allowed.join(', ')}, or null.`)
+      else changes.distribution = item.distribution
+    }
     if ('url' in item) {
       const url = typeof item.url === 'string' ? item.url.trim() : item.url
       if (url === null || url === '') changes.url = ''
       else if (!isUrl(url)) bad(`${at}.url`, 'invalid_url', `url must be a web address starting with https:// (at most ${URL_MAX} characters), or null.`)
       else changes.url = url
     }
-    if (!Object.keys(changes).length && !errors.length) bad(at, 'nothing_to_change', 'Send status, published_date or url to change.')
+    if (!Object.keys(changes).length && !errors.length) bad(at, 'nothing_to_change', 'Send status, published_date, published_time, url or distribution to change.')
     value.push({ platform: item.platform, changes })
   })
   return errors.length ? { errors } : { value }
@@ -164,7 +181,10 @@ export const publicationsOut = (card) => publicationsOf(card).map((item) => ({
   platform: item.platform,
   status: item.status,
   published_date: item.status === 'posted' ? item.date || null : null,
+  // The time of day it went out (studio time), when known; with it, post ages are exact to the hour.
+  published_time: item.status === 'posted' && item.date ? item.time || null : null,
   url: item.url || null,
+  ...(item.platform === DISTRIBUTION_PLATFORM && { distribution: item.distribution || null }),
   // false: the date was carried over from the target post date and hasn't been confirmed.
   date_verified: item.status === 'posted' && item.date ? item.verified : null,
 }))

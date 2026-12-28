@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  METRICS, METRIC_GROUPS, NOTES_MAX, SOURCES, addSnapshot, ageLabel, calculatedRates, deleteSnapshot, eligibility, formatMetric, metricInputText,
-  parseMetricInput, postAge, snapshotCount, snapshotProblems, snapshotsOf, updateSnapshot,
+  METRICS, METRIC_GROUPS, NOTES_MAX, SCOPES, SCOPED_PLATFORMS, SOURCES, addSnapshot, ageLabel, calculatedRates, deleteSnapshot, eligibility, formatMetric, metricInputText,
+  parseMetricInput, postAge, postAgeHours, sameScope, scopeLabel, snapshotCount, snapshotProblems, snapshotsOf, updateSnapshot,
 } from '../../shared/analytics.mjs'
-import { publicationOf } from '../../shared/publishing.mjs'
+import { publicationOf, publishedAt } from '../../shared/publishing.mjs'
+
+// The post's age at a capture: hours in the first two days when the publication time is known, otherwise days.
+const ageAt = (card, platform, capturedAt) => ageLabel(postAge(card, platform, capturedAt), postAgeHours(card, platform, capturedAt))
+// A calculated rate's value for people: a percentage, or a plain number (its name says "per 1,000 views").
+const rateText = (rate) => (rate.value === null ? '—' : rate.unit === 'per_1000_views' ? `${rate.value}` : `${rate.value}%`)
 import { PLATFORMS, PlatformIcon, labelOf, newId, now, nowLocal, studioZone, today } from './bits.jsx'
 
 // "22 Dec 2026, 14:30" from "2026-12-22T14:30" (studio time, shown as it is).
@@ -71,7 +76,7 @@ export function Performance({ stored, isSaved, pending, onSaveAnalytics }) {
           <label className="perf-pick">Snapshot
             <select value={selected?.id || ''} onChange={(event) => setChosen((current) => ({ ...current, [shown]: event.target.value }))} aria-label={`${name} snapshot`}>
               {snapshots.map((item, index) => (
-                <option key={item.id} value={item.id}>{formatCapture(item.capturedAt)} · {ageLabel(postAge(stored, shown, item.capturedAt))}{index === 0 ? ' (latest)' : ''}</option>
+                <option key={item.id} value={item.id}>{formatCapture(item.capturedAt)} · {ageAt(stored, shown, item.capturedAt)}{item.scope ? ` · ${scopeLabel(item.scope)}` : ''}{index === 0 ? ' (latest)' : ''}</option>
               ))}
             </select>
           </label>
@@ -122,11 +127,11 @@ function SnapshotView({ card, platform, snapshot }) {
   const recorded = METRICS.filter((metric) => snapshot.metrics[metric.key] !== undefined)
   const missing = METRICS.filter((metric) => snapshot.metrics[metric.key] === undefined)
   const rates = calculatedRates(snapshot.metrics)
-  const days = postAge(card, platform, snapshot.capturedAt)
   return (
     <div className="perf-snapshot">
       <p className="perf-when">
-        <strong>Captured {formatCapture(snapshot.capturedAt)}</strong> · {ageLabel(days)} · {labelOf(SOURCES, snapshot.source).toLowerCase()}
+        <strong>Captured {formatCapture(snapshot.capturedAt)}</strong> · {ageAt(card, platform, snapshot.capturedAt)} · {labelOf(SOURCES, snapshot.source).toLowerCase()}
+        {snapshot.scope && <> · <span className="perf-scope">{scopeLabel(snapshot.scope)}</span></>}
       </p>
       {recorded.length > 0 && (
         <dl className="perf-metrics">
@@ -143,7 +148,7 @@ function SnapshotView({ card, platform, snapshot }) {
             {rates.map((rate) => (
               <li key={rate.id} className={rate.value === null ? 'unavailable' : ''}>
                 <span className="perf-rate-label">{rate.label}</span>
-                <span className="perf-rate-value">{rate.value === null ? '—' : `${rate.value}%`}</span>
+                <span className="perf-rate-value">{rateText(rate)}</span>
                 <span className="perf-rate-formula">{rate.value === null ? rate.reason : rate.formula}</span>
               </li>
             ))}
@@ -157,7 +162,8 @@ function SnapshotView({ card, platform, snapshot }) {
 }
 
 // How the numbers moved between snapshots (oldest first). Each reading is the running total at that time, so the
-// change from the one before is shown; they're never added up.
+// change from the one before is shown; they're never added up. No change is shown between snapshots with different
+// scopes (Instagram alone versus Facebook + Instagram): they don't measure the same thing.
 const TREND_KEYS = ['views', 'reach', 'likes', 'comments', 'shares', 'saves', 'followersGained']
 function Trend({ card, platform, snapshots, selectedId, onSelect }) {
   const columns = METRICS.filter((metric) => TREND_KEYS.includes(metric.key) && snapshots.some((item) => item.metrics[metric.key] !== undefined))
@@ -178,11 +184,12 @@ function Trend({ card, platform, snapshots, selectedId, onSelect }) {
                 <tr key={item.id} className={item.id === selectedId ? 'selected' : ''}>
                   <th scope="row">
                     <button type="button" className="link-button" onClick={() => onSelect(item.id)} aria-label={`Show the snapshot from ${formatCapture(item.capturedAt)}`}>{formatCapture(item.capturedAt).replace(/ \d{4},/, ',')}</button>
-                    <span className="perf-age">{ageLabel(postAge(card, platform, item.capturedAt))}</span>
+                    <span className="perf-age">{ageAt(card, platform, item.capturedAt)}</span>
+                    {item.scope && <span className="perf-age">{scopeLabel(item.scope)}</span>}
                   </th>
                   {columns.map((metric) => {
                     const value = item.metrics[metric.key]
-                    const prior = before?.metrics[metric.key]
+                    const prior = before && sameScope(before, item) ? before.metrics[metric.key] : undefined
                     const change = value !== undefined && prior !== undefined ? value - prior : null
                     return (
                       <td key={metric.key}>
@@ -206,6 +213,9 @@ function Trend({ card, platform, snapshots, selectedId, onSelect }) {
 function SnapshotForm({ card, platform, snapshot, onCancel, onSubmit }) {
   const [capturedAt, setCapturedAt] = useState(snapshot?.capturedAt || nowLocal())
   const [source, setSource] = useState(snapshot?.source || 'manual')
+  const scoped = SCOPED_PLATFORMS.includes(platform)
+  // Instagram: whose numbers these are. New snapshots start as Instagram only; older ones keep what they had.
+  const [scope, setScope] = useState(scoped ? (snapshot ? snapshot.scope || '' : 'instagram') : '')
   const [values, setValues] = useState(() => Object.fromEntries(METRICS.map((metric) => [metric.key, metricInputText(metric, snapshot?.metrics[metric.key])])))
   const [notes, setNotes] = useState(snapshot?.notes || '')
   const [errors, setErrors] = useState({})
@@ -213,6 +223,7 @@ function SnapshotForm({ card, platform, snapshot, onCancel, onSubmit }) {
   const busy = useRef(false) // one submit at a time: a double click can't add it twice
   const name = labelOf(PLATFORMS, platform)
   const { date } = publicationOf(card, platform)
+  const published = publishedAt(card, platform)
   const zone = studioZone()
   const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
@@ -236,9 +247,11 @@ function SnapshotForm({ card, platform, snapshot, onCancel, onSubmit }) {
     setErrors(wrong)
     if (Object.keys(wrong).length) { setProblem('Some numbers need fixing.'); return }
     const stamp = now()
-    const next = snapshot
+    const base = snapshot
       ? { ...snapshot, capturedAt, source, metrics, notes: notes.trim(), updatedAt: stamp }
       : { id: newId(), capturedAt, source, metrics, notes: notes.trim(), createdAt: stamp, updatedAt: stamp }
+    const { scope: _old, ...rest } = base // eslint-disable-line no-unused-vars
+    const next = scope ? { ...rest, scope } : rest
     const problems = snapshotProblems(card, platform, next, { now: nowLocal(), replacing: snapshot?.id || null })
     if (problems.length) { setProblem(problems.map((item) => item.message).join(' ')); return }
     busy.current = true
@@ -252,14 +265,22 @@ function SnapshotForm({ card, platform, snapshot, onCancel, onSubmit }) {
           <h2 id="snapshot-title">{snapshot ? 'Edit snapshot' : 'Add analytics'} <span className="perf-form-platform"><PlatformIcon id={platform} size={16} />{name}</span></h2>
           <button type="button" className="close" onClick={onCancel} aria-label="Close">×</button>
         </div>
-        <p className="hint">Leave out anything you don’t have: a blank stays unknown, it doesn’t count as zero. Published {formatCapture(`${date}T00:00`).replace(', 00:00', '')}.</p>
+        <p className="hint">Leave out anything you don’t have: a blank stays unknown, it doesn’t count as zero. Published {published.length === 16 ? formatCapture(published) : formatCapture(`${date}T00:00`).replace(', 00:00', '')}.</p>
         <div className="field-row">
           <label>Captured at
-            <input type="datetime-local" value={capturedAt} min={`${date}T00:00`} max={nowLocal()} onChange={(event) => setCapturedAt(event.target.value)} required />
+            <input type="datetime-local" value={capturedAt} min={published.length === 16 ? published : `${date}T00:00`} max={nowLocal()} onChange={(event) => setCapturedAt(event.target.value)} required />
           </label>
           <label>Source
             <select value={source} onChange={(event) => setSource(event.target.value)}>{SOURCES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select>
           </label>
+          {scoped && (
+            <label>Numbers from
+              <select value={scope} onChange={(event) => setScope(event.target.value)}>
+                {snapshot && !snapshot.scope && <option value="">Not recorded</option>}
+                {SCOPES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select>
+            </label>
+          )}
         </div>
         <p className="perf-form-tip">When the numbers were read. For a screenshot, when it was taken.{zone && zone !== browserZone ? ` Times are studio time (${zone}).` : ''}</p>
         {METRIC_GROUPS.map((group) => (

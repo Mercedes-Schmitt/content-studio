@@ -3,7 +3,7 @@
 // (who can have analytics, capture times, duplicates, calculated rates) are in shared/analytics.mjs, the same ones the
 // website uses. Nothing here talks to the database.
 import {
-  METRICS, NOTES_MAX, SOURCES, addSnapshot, ageLabel, calculatedRates, eligibility, isDateTime, postAge, snapshotProblems, snapshotsOf, updateSnapshot, checkMetric,
+  METRICS, NOTES_MAX, SCOPES, SCOPED_PLATFORMS, SOURCES, addSnapshot, ageLabel, calculatedRates, eligibility, isDateTime, postAge, postAgeHours, snapshotProblems, snapshotsOf, updateSnapshot, checkMetric,
 } from '../../shared/analytics.mjs'
 import { localNow } from '../../shared/dates.mjs'
 import { PLATFORMS, ids } from '../../shared/plannerFields.mjs'
@@ -33,15 +33,18 @@ export function studioTime(raw, timeZone) {
 /** One snapshot as the API returns it: every metric (null = not recorded), the calculated rates, and the post's age. */
 export function snapshotOut(card, platform, snapshot) {
   const days = postAge(card, platform, snapshot.capturedAt)
+  const hours = postAgeHours(card, platform, snapshot.capturedAt)
   return {
     id: snapshot.id,
     platform,
     captured_at: snapshot.capturedAt,
     post_age_days: days,
-    post_age: ageLabel(days),
+    post_age_hours: hours,
+    post_age: ageLabel(days, hours),
     source: snapshot.source,
+    scope: SCOPED_PLATFORMS.includes(platform) ? snapshot.scope || null : null,
     metrics: Object.fromEntries(METRICS.map((metric) => [metric.api, snapshot.metrics[metric.key] ?? null])),
-    calculated: Object.fromEntries(calculatedRates(snapshot.metrics).map((rate) => [rate.id, { value_percent: rate.value, formula: rate.formula, denominator: rate.denominator, ...(rate.reason && { unavailable_reason: rate.reason }) }])),
+    calculated: Object.fromEntries(calculatedRates(snapshot.metrics).map((rate) => [rate.id, { value: rate.value, unit: rate.unit, value_percent: rate.unit === 'percent' ? rate.value : null, formula: rate.formula, denominator: rate.denominator, ...(rate.reason && { unavailable_reason: rate.reason }) }])),
     notes: snapshot.notes || null,
     created_at: snapshot.createdAt || null,
     updated_at: snapshot.updatedAt || null,
@@ -57,6 +60,7 @@ export function platformAnalyticsOut(card, platform, today) {
     platform,
     publication_status: publication.status,
     published_date: publication.status === 'posted' ? publication.date || null : null,
+    published_time: publication.status === 'posted' && publication.date ? publication.time || null : null,
     eligible: allowed.eligible,
     ...(!allowed.eligible && { unavailable_reason: allowed.reason }),
     snapshot_count: snapshots.length,
@@ -83,6 +87,11 @@ function readSnapshotFields(body, { timeZone }) {
     const value = studioTime(body.captured_at, timeZone)
     if (!value) errors.push(fieldError('captured_at', 'invalid_date', `captured_at must be a date and time: studio time like 2026-12-20T14:30 (${timeZone}), or a timestamp with Z or an offset.`))
     else fields.capturedAt = value
+  }
+  if ('scope' in body) {
+    if (body.scope === null) fields.scope = ''
+    else if (!SCOPES.some((scope) => scope.id === body.scope)) errors.push(fieldError('scope', 'invalid_value', `scope must be one of: ${SCOPES.map((scope) => scope.id).join(', ')} (Instagram only), or null.`))
+    else fields.scope = body.scope
   }
   if ('source' in body) {
     if (!SOURCE_IDS.includes(body.source)) errors.push(fieldError('source', 'invalid_value', `source must be one of: ${SOURCE_IDS.join(', ')}.`))
@@ -138,7 +147,7 @@ const cleaned = (rows, card) => cleanCards([...rows.filter((item) => item.card.k
  */
 export function planAnalyticsCreate(body, row, rows, { snapshotId, now, timeZone }) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'invalid_request', 'Send the snapshot as a JSON object.')
-  const errors = checkKeys(body, ['platform', 'captured_at', 'source', 'metrics', 'notes', ...CONTROL])
+  const errors = checkKeys(body, ['platform', 'captured_at', 'source', 'scope', 'metrics', 'notes', ...CONTROL])
   if (!ids(PLATFORMS).includes(body.platform)) errors.push(fieldError('platform', body.platform === undefined ? 'required' : 'invalid_value', `platform must be one of: ${ids(PLATFORMS).join(', ')}.`))
   if (!('captured_at' in body)) errors.push(fieldError('captured_at', 'required', 'Send when the numbers were read (for a screenshot, when it was taken), e.g. 2026-12-20T14:30.'))
   const { fields, errors: fieldErrors } = readSnapshotFields(body, { timeZone })
@@ -147,7 +156,7 @@ export function planAnalyticsCreate(body, row, rows, { snapshotId, now, timeZone
 
   const nowIso = new Date(now).toISOString()
   const metrics = Object.fromEntries(Object.entries(fields.metrics || {}).filter(([, value]) => value !== null))
-  const snapshot = { id: snapshotId, capturedAt: fields.capturedAt, createdAt: nowIso, updatedAt: nowIso, source: fields.source || 'manual', metrics, notes: fields.notes || '' }
+  const snapshot = { id: snapshotId, capturedAt: fields.capturedAt, createdAt: nowIso, updatedAt: nowIso, source: fields.source || 'manual', metrics, notes: fields.notes || '', ...(fields.scope && { scope: fields.scope }) }
   const problems = snapshotProblems(row.card, body.platform, snapshot, { now: localNow(timeZone, new Date(now)) })
   if (problems.length) refuse(problems)
   const card = cleaned(rows, { ...addSnapshot(row.card, body.platform, snapshot), updated: nowIso })
@@ -171,7 +180,7 @@ export function planAnalyticsUpdate(body, row, rows, snapshotId, { now, timeZone
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'invalid_request', 'Send the changes as a JSON object.')
   const found = findSnapshot(row.card, snapshotId)
   if (!found) throw new ApiError(404, 'not_found', 'This idea has no analytics snapshot with that id.')
-  const errors = checkKeys(body, ['captured_at', 'source', 'metrics', 'notes', ...CONTROL])
+  const errors = checkKeys(body, ['captured_at', 'source', 'scope', 'metrics', 'notes', ...CONTROL])
   const { fields, errors: fieldErrors } = readSnapshotFields(body, { timeZone })
   errors.push(...fieldErrors)
   if (errors.length) throw new ApiError(400, 'validation_failed', 'The changes aren’t valid.', errors)
@@ -189,10 +198,11 @@ export function planAnalyticsUpdate(body, row, rows, snapshotId, { now, timeZone
     notes: fields.notes ?? before.notes,
     metrics,
   }
+  if ('scope' in fields) { if (fields.scope) next.scope = fields.scope; else delete next.scope }
   const beforeOut = snapshotOut(row.card, platform, before)
   const afterOut = snapshotOut(row.card, platform, next)
   const changes = []
-  for (const key of ['captured_at', 'source', 'notes']) if (beforeOut[key] !== afterOut[key]) changes.push({ field: key, current: beforeOut[key], proposed: afterOut[key] })
+  for (const key of ['captured_at', 'source', 'scope', 'notes']) if (beforeOut[key] !== afterOut[key]) changes.push({ field: key, current: beforeOut[key], proposed: afterOut[key] })
   for (const metric of METRICS) {
     if (beforeOut.metrics[metric.api] !== afterOut.metrics[metric.api]) changes.push({ field: `metrics.${metric.api}`, current: beforeOut.metrics[metric.api], proposed: afterOut.metrics[metric.api] })
   }
