@@ -159,6 +159,12 @@ Content-Type: application/json
   `watch_time_seconds`, `returning_viewers`, `external_link_clicks`) cover the period. Each platform has its own set
   (`available_metrics` in the GET). Unknown stays null, never 0. Snapshots are kept as history; a correction (PATCH)
   keeps the same id. Same capture time twice is 409 `duplicate_snapshot`. Never add snapshots up: periods can overlap.
+  `breakdowns` holds the audience and content cards each platform shows (`available_breakdowns` in the GET):
+  `active_times` (rows of `days` with their busiest `hours`, each day in one row), `top_countries` and `top_cities`
+  (`[{ name, percent }]`, real places only; cities as "City, Country"), `top_languages`, `age_ranges` and `gender`
+  (percent per option), `views_by_content_type` (percent per content type), and on Instagram
+  `interactions_by_content_type` (counts: `{ "reels": { "likes": 1200, "comments": 40 } }`). Instagram's likes,
+  comments, shares, reposts and replies go there, not in `metrics`.
 - Blog articles (Dec 28): `GET /blog-articles` lists every story in the site repo, unpublished first, with `status`
   (`draft`, `scheduled`, `published`), `date`, `publish_at` (scheduled time, studio time), `needs_fact_check`, `ready`,
   `blocking` (what still stops a draft), `url` once live, and `linked_idea`. Filter with `?status=draft,scheduled`.

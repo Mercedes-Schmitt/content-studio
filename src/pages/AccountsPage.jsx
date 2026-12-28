@@ -9,9 +9,10 @@ import {
 } from '../../shared/accounts.mjs'
 import { formatMetric, metricInputText, parseMetricInput } from '../../shared/analytics.mjs'
 import {
-  ACCOUNT_SOURCES, PERIOD_PRESETS, accountSnapshotProblems, accountSnapshotsOf, addAccountSnapshot, deleteAccountSnapshot, metricsFor,
+  ACCOUNT_SOURCES, PERIOD_PRESETS, RANKED_MAX, WEEKDAYS, inputMetricsFor, accountSnapshotProblems, accountSnapshotsOf, addAccountSnapshot, breakdownsFor, checkBreakdown, deleteAccountSnapshot, hourLabel, metricsFor,
   periodDays, periodLabel, periodStartFor, updateAccountSnapshot,
 } from '../../shared/accountAnalytics.mjs'
+import { CITIES, COUNTRIES } from '../../shared/places.mjs'
 
 // Account Analytics (Analytics › Account Analytics, #analytics/accounts): the social media accounts you post from,
 // one tab each. Here you add, edit and archive them, and link existing publications to them. Account-level snapshots
@@ -25,8 +26,9 @@ export function AccountIcon({ platform, size = 16 }) {
 }
 
 export function AccountsPage({ route = '' }) {
-  const { cards, status, upsert } = usePlanner()
+  const { cards, status, upsert, remove } = usePlanner()
   const [editing, setEditing] = useState(null) // { account } or { account: null } for a new one
+  const [managing, setManaging] = useState(false) // the Manage accounts window
   const [linking, setLinking] = useState(null) // the account whose existing publications to link
   const [showArchived, setShowArchived] = useState(false)
   const chosenId = route.split('/')[1] || ''
@@ -45,15 +47,28 @@ export function AccountsPage({ route = '' }) {
     const firstOnPlatform = isNew && accountsOn(cards, account.platform).length === 0
     upsert(account)
     setEditing(null)
-    go(account)
+    if (isNew) { setManaging(false); go(account) }
     // The first account on a network: offer to link what's already published there (never done without asking).
     if (firstOnPlatform && unlinkedPublications(cards, account.platform).length) setLinking(account)
   }
   const setArchived = (account, value) => upsert({ ...account, archived: value, archivedAt: value ? now() : '' })
+  // Deleting an account removes it and its snapshots; posts linked to it stay, unlinked (the save check drops the link).
+  const deleteAccount = (account) => {
+    const unlinked = publicationsOfAccount(cards, account.id).map(({ card, platform }) => ({ card, platform }))
+    const ideas = new Map()
+    for (const { card, platform } of unlinked) {
+      const current = ideas.get(card.id) || card
+      const { account: gone, ...record } = current.publications[platform] // eslint-disable-line no-unused-vars
+      ideas.set(card.id, { ...current, publications: { ...current.publications, [platform]: record } })
+    }
+    if (ideas.size) upsert(...ideas.values())
+    remove(account)
+    if (selected?.id === account.id) window.location.hash = 'analytics/accounts'
+  }
 
   return (
     <section className="accounts-page">
-      <Header onAdd={() => setEditing({ account: null })} />
+      <Header onManage={() => setManaging(true)} />
       {status && status !== 'Saved' && <p className="muted" role="status">{status}</p>}
 
       {!accounts.length ? (
@@ -83,13 +98,18 @@ export function AccountsPage({ route = '' }) {
             )}
           </div>
           {selected ? (
-            <AccountPanel key={selected.id} account={selected} cards={cards} onEdit={() => setEditing({ account: selected })} onArchive={(value) => setArchived(selected, value)} onLink={() => setLinking(selected)} onSaveAccount={(next) => upsert(next)} />
+            <AccountPanel key={selected.id} account={selected} cards={cards} onLink={() => setLinking(selected)} onSaveAccount={(next) => upsert(next)} />
           ) : (
             <p className="muted">Every account is archived. <button type="button" className="link-button strong" onClick={() => setShowArchived(true)}>Show archived accounts</button></p>
           )}
         </>
       )}
 
+      {managing && !editing && createPortal(
+        <ManageDialog accounts={accounts} cards={cards} onClose={() => setManaging(false)} onAdd={() => setEditing({ account: null })} onEdit={(account) => setEditing({ account })}
+          onArchive={setArchived} onDelete={deleteAccount} />,
+        document.body,
+      )}
       {editing && createPortal(<AccountDialog account={editing.account} cards={cards} onClose={() => setEditing(null)} onSave={saveAccount} />, document.body)}
       {linking && createPortal(
         <LinkDialog account={linking} items={unlinkedPublications(cards, linking.platform)} onClose={() => setLinking(null)}
@@ -100,7 +120,7 @@ export function AccountsPage({ route = '' }) {
   )
 }
 
-function Header({ onAdd }) {
+function Header({ onManage }) {
   return (
     <>
       <a className="back-link" href="#analytics">← Analytics</a>
@@ -109,14 +129,14 @@ function Header({ onAdd }) {
           <p className="kicker">Analytics</p>
           <h1>Account Analytics</h1>
         </div>
-        {onAdd && <button type="button" className="button primary" onClick={onAdd}>Add account</button>}
+        {onManage && <button type="button" className="button primary" onClick={onManage}>Manage accounts</button>}
       </div>
       <p className="lede">How each of your accounts is doing as a whole, separately from how each post did.</p>
     </>
   )
 }
 
-function AccountPanel({ account, cards, onEdit, onArchive, onLink, onSaveAccount }) {
+function AccountPanel({ account, cards, onLink, onSaveAccount }) {
   const network = accountPlatformLabel(account.platform)
   // Published content: posted only, newest first.
   const linked = publicationsOfAccount(cards, account.id).filter(({ record }) => record.status === 'posted')
@@ -125,21 +145,7 @@ function AccountPanel({ account, cards, onEdit, onArchive, onLink, onSaveAccount
   const onlyActive = activeAccountsOn(cards, account.platform).length === 1
   return (
     <div className="account-panel" role="tabpanel" id="account-panel" aria-labelledby={`account-tab-${account.id}`}>
-      <div className="card account-details">
-        <div className="account-title">
-          <AccountIcon platform={account.platform} size={22} />
-          <div>
-            <h2>{accountLabel(account)}</h2>
-            <p className="muted">{network}{account.displayName ? ` · ${account.displayName}` : ''} · {account.archived ? 'Archived' : 'Active'}</p>
-          </div>
-        </div>
-        {account.profileUrl && <a className="account-profile" href={account.profileUrl} target="_blank" rel="noopener noreferrer">Open profile<span className="sr-only"> (opens in a new tab)</span> ↗</a>}
-        <div className="account-actions">
-          <button type="button" className="button small" onClick={onEdit}>Edit</button>
-          <button type="button" className="button small" onClick={() => onArchive(!account.archived)}>{account.archived ? 'Restore' : 'Archive'}</button>
-        </div>
-        {account.archived && <p className="muted">Archived: its history stays here, but it can’t be picked for new publications.</p>}
-      </div>
+      {account.archived && <p className="muted account-archived-note">@{account.handle} is archived: its history stays here, but it can’t be picked for new publications. Restore it under Manage accounts.</p>}
 
       {unlinked.length > 0 && (
         <div className="account-notice" role="note">
@@ -327,6 +333,7 @@ function AccountSnapshots({ account, onSave }) {
                     ))}
                   </dl>
                 )}
+                <BreakdownCards account={account} breakdowns={snapshot.breakdowns || {}} />
                 {snapshot.notes && <p className="account-snapshot-notes">{snapshot.notes}</p>}
                 <div className="account-actions">
                   <button type="button" className="button small" onClick={() => { setNote(''); setEditing({ snapshot }) }}>Correct</button>
@@ -355,7 +362,7 @@ function AccountSnapshots({ account, onSave }) {
 // Records or corrects one snapshot. The period defaults to the last 7 days up to the capture date (the apps' usual
 // view); a correction keeps the snapshot's id, so nothing is duplicated.
 function SnapshotDialog({ account, snapshot, onClose, onSave }) {
-  const metrics = metricsFor(account.platform)
+  const metrics = inputMetricsFor(account.platform, snapshot?.metrics)
   const initialDays = snapshot ? (snapshot.periodStart ? periodDays(snapshot.periodStart, snapshot.periodEnd) : 0) : 7
   const [capturedAt, setCapturedAt] = useState(snapshot?.capturedAt || nowLocal())
   const [period, setPeriod] = useState(snapshot ? (!snapshot.periodStart ? 'none' : PERIOD_PRESETS.includes(initialDays) && snapshot.periodEnd === snapshot.capturedAt.slice(0, 10) ? String(initialDays) : 'custom') : '7')
@@ -365,6 +372,9 @@ function SnapshotDialog({ account, snapshot, onClose, onSave }) {
   const [values, setValues] = useState(() => Object.fromEntries(metrics.map((metric) => [metric.key, metricInputText(metric, snapshot?.metrics[metric.key])])))
   const [notes, setNotes] = useState(snapshot?.notes || '')
   const [problems, setProblems] = useState([])
+  const cards = breakdownsFor(account.platform)
+  const [cardInputs, setCardInputs] = useState(() => Object.fromEntries(cards.map((card) => [card.key, cardInputOf(card, snapshot?.breakdowns?.[card.key])])))
+  const setCard = (key, value) => { setCardInputs((current) => ({ ...current, [key]: value })); setProblems([]) }
 
   useEffect(() => {
     const onKey = (event) => { if (event.key === 'Escape') onClose() }
@@ -386,7 +396,15 @@ function SnapshotDialog({ account, snapshot, onClose, onSave }) {
       if (result.error) found.push(result.error)
       else if (result.value !== null) parsed[metric.key] = result.value
     }
-    const next = { id: snapshot?.id || newId(), capturedAt, periodStart, periodEnd, source, metrics: parsed, notes: notes.trim(), createdAt: snapshot?.createdAt || now(), updatedAt: now() }
+    const breakdowns = {}
+    for (const card of cards) {
+      const read = readCardInput(card, cardInputs[card.key])
+      if (read.error) { found.push(read.error); continue }
+      const result = checkBreakdown(card, read.value)
+      if (result.error) found.push(result.error)
+      else if (result.value !== null) breakdowns[card.key] = result.value
+    }
+    const next = { id: snapshot?.id || newId(), capturedAt, periodStart, periodEnd, source, metrics: parsed, breakdowns, notes: notes.trim(), createdAt: snapshot?.createdAt || now(), updatedAt: now() }
     if (!found.length) found.push(...accountSnapshotProblems(account, next, { now: nowLocal(), replacing: snapshot?.id }).map((item) => item.message))
     if (found.length) { setProblems(found); return }
     onSave(next, !snapshot)
@@ -432,6 +450,13 @@ function SnapshotDialog({ account, snapshot, onClose, onSave }) {
             </label>
           ))}
         </fieldset>
+        {cards.length > 0 && (
+          <div className="snapshot-cards">
+            <h3>Audience and content</h3>
+            <p className="field-hint">What the app shows for this account. Percentages are of the whole; leave anything it doesn’t show blank.</p>
+            {cards.map((card) => <CardInput key={card.key} card={card} value={cardInputs[card.key]} onChange={(value) => setCard(card.key, value)} />)}
+          </div>
+        )}
         <label>Notes (optional)
           <textarea rows={2} maxLength={2000} value={notes} onChange={(event) => setNotes(event.target.value)} />
         </label>
@@ -440,6 +465,286 @@ function SnapshotDialog({ account, snapshot, onClose, onSave }) {
           <button type="submit" className="button primary">{snapshot ? 'Save correction' : 'Add snapshot'}</button>
         </div>
       </form>
+    </div>
+  )
+}
+
+// ---- Audience and content cards (different on each platform) ------------------------------------------------------
+
+const RANKED_ROWS = 5
+const percentText = (value) => (value === null || value === undefined ? '' : String(value))
+/** What a card's form boxes start with (text, as typed). */
+function cardInputOf(card, value) {
+  if (card.kind === 'shares') return Object.fromEntries(card.options.map((option) => [option.id, percentText(value?.[option.id])]))
+  if (card.kind === 'matrix') return Object.fromEntries(card.options.map((option) => [option.id, Object.fromEntries(card.columns.map((column) => [column.id, value?.[option.id]?.[column.id] === undefined ? '' : String(value[option.id][column.id])]))]))
+  if (card.kind === 'ranked') {
+    const rows = (value || []).map((item) => ({ name: item.name, percent: percentText(item.percent) }))
+    while (rows.length < RANKED_ROWS) rows.push({ name: '', percent: '' })
+    return rows
+  }
+  const rows = (value || []).map((row) => ({ days: row.days, hours: row.hours }))
+  return rows.length ? rows : [{ days: [], hours: [] }]
+}
+// "45", "45%" or "45.5" as a number; '' stays empty.
+function readPercent(text, label) {
+  const clean = String(text ?? '').trim().replace(/%$/, '').trim()
+  if (!clean) return { value: null }
+  const value = Number(clean)
+  return Number.isFinite(value) ? { value } : { error: `${label}: type a percentage like 45 or 45%.` }
+}
+/** A card's boxes as values checkBreakdown understands. */
+function readCardInput(card, input) {
+  if (card.kind === 'shares') {
+    const out = {}
+    for (const option of card.options) {
+      const read = readPercent(input[option.id], `${card.label} (${option.label})`)
+      if (read.error) return read
+      if (read.value !== null) out[option.id] = read.value
+    }
+    return { value: Object.keys(out).length ? out : null }
+  }
+  if (card.kind === 'matrix') {
+    const out = {}
+    for (const option of card.options) {
+      for (const column of card.columns) {
+        const text = String(input[option.id][column.id] ?? '').replace(/[,\s]/g, '').toLowerCase()
+        if (!text) continue
+        const match = text.match(/^(\d+(?:\.\d+)?)([km])?$/)
+        if (!match) return { error: `${card.label}: ${option.label} ${column.label.toLowerCase()}: type a number like 1200 or 1.2K.` }
+        out[option.id] = { ...(out[option.id] || {}), [column.id]: Math.round(Number(match[1]) * ({ k: 1e3, m: 1e6 }[match[2]] || 1)) }
+      }
+    }
+    return { value: Object.keys(out).length ? out : null }
+  }
+  if (card.kind === 'ranked') {
+    const out = []
+    for (const row of input) {
+      const read = readPercent(row.percent, card.label)
+      if (read.error) return read
+      if (row.name.trim() || read.value !== null) out.push({ name: row.name.trim(), percent: read.value })
+    }
+    return { value: out.length ? out : null }
+  }
+  const rows = input.filter((row) => row.days.length || row.hours.length)
+  return { value: rows.length ? rows : null }
+}
+
+function CardInput({ card, value, onChange }) {
+  const title = <legend>{card.label}{card.availability === 'maybe' && <span className="legend-note"> (if shown)</span>}</legend>
+  if (card.kind === 'shares') {
+    return (
+      <fieldset className="card-input">
+        {title}
+        <div className="card-input-grid">
+          {card.options.map((option) => (
+            <label key={option.id}>{option.label} %
+              <input type="text" inputMode="decimal" autoComplete="off" value={value[option.id]} onChange={(event) => onChange({ ...value, [option.id]: event.target.value })} />
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    )
+  }
+  if (card.kind === 'matrix') {
+    const setCell = (row, column, text) => onChange({ ...value, [row]: { ...value[row], [column]: text } })
+    return (
+      <fieldset className="card-input">
+        {title}
+        <p className="field-hint">Counts for each content type, as the app shows them. Leave what it doesn’t show blank.</p>
+        {card.options.map((option) => (
+          <fieldset key={option.id} className="matrix-row">
+            <legend>{option.label}</legend>
+            <div className="card-input-grid">
+              {card.columns.map((column) => (
+                <label key={column.id}>{column.label}
+                  <input type="text" inputMode="decimal" autoComplete="off" value={value[option.id][column.id]} aria-label={`${option.label} ${column.label.toLowerCase()}`} onChange={(event) => setCell(option.id, column.id, event.target.value)} />
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        ))}
+      </fieldset>
+    )
+  }
+  if (card.kind === 'ranked') {
+    const setRow = (index, field, text) => onChange(value.map((row, i) => (i === index ? { ...row, [field]: text } : row)))
+    return (
+      <fieldset className="card-input">
+        {title}
+        <ol className="ranked-input">
+          {value.map((row, index) => (
+            <li key={index}>
+              <input type="text" autoComplete="off" maxLength={60} value={row.name} list={card.places ? `places-${card.places}` : undefined}
+                placeholder={index === 0 ? (card.places === 'countries' ? 'Type to pick a country' : card.places === 'cities' ? 'Type to pick a city' : 'Name, most first') : ''}
+                aria-label={`${card.label} ${index + 1}: name`} onChange={(event) => setRow(index, 'name', event.target.value)} />
+              <input type="text" inputMode="decimal" autoComplete="off" value={row.percent} placeholder="%" aria-label={`${card.label} ${index + 1}: percent`} onChange={(event) => setRow(index, 'percent', event.target.value)} />
+            </li>
+          ))}
+        </ol>
+        {card.places && <datalist id={`places-${card.places}`}>{(card.places === 'countries' ? COUNTRIES : CITIES).map((name) => <option key={name} value={name} />)}</datalist>}
+        {card.places && <p className="field-hint">Pick from the list: only real {card.places === 'countries' ? 'countries' : 'cities (City, Country)'} can be saved.</p>}
+        {value.length < RANKED_MAX && <button type="button" className="link-button strong" onClick={() => onChange([...value, { name: '', percent: '' }])}>Add a row</button>}
+      </fieldset>
+    )
+  }
+  // Rows of days, each with its own busiest times. A day can only be in one row.
+  const setRow = (index, row) => onChange(value.map((item, i) => (i === index ? row : item)))
+  const toggle = (index, field, item) => { const row = value[index]; setRow(index, { ...row, [field]: row[field].includes(item) ? row[field].filter((x) => x !== item) : [...row[field], item] }) }
+  const taken = (index) => new Set(value.flatMap((row, i) => (i === index ? [] : row.days)))
+  return (
+    <fieldset className="card-input">
+      {title}
+      <p className="field-hint">Pick days, then their busiest times (studio time). Add a row for days with different times.</p>
+      {value.map((row, index) => (
+        <div key={index} className="time-row">
+          <div className="time-row-head">
+            <span className="time-row-title">Row {index + 1}</span>
+            {value.length > 1 && <button type="button" className="link-button strong" onClick={() => onChange(value.filter((_, i) => i !== index))}>Remove row<span className="sr-only"> {index + 1}</span></button>}
+          </div>
+          <div className="time-pills" role="group" aria-label={`Row ${index + 1}: days`}>
+            {WEEKDAYS.map((day) => {
+              const elsewhere = taken(index).has(day.id)
+              return (
+                <label key={day.id} className={`${row.days.includes(day.id) ? 'chosen' : ''}${elsewhere ? ' taken' : ''}`} title={elsewhere ? 'Already in another row' : undefined}>
+                  <input type="checkbox" checked={row.days.includes(day.id)} disabled={elsewhere} onChange={() => toggle(index, 'days', day.id)} />{day.label}
+                </label>
+              )
+            })}
+          </div>
+          <div className="time-pills hours" role="group" aria-label={`Row ${index + 1}: times`}>
+            {Array.from({ length: 24 }, (_, hour) => (
+              <label key={hour} className={row.hours.includes(hour) ? 'chosen' : ''}>
+                <input type="checkbox" checked={row.hours.includes(hour)} onChange={() => toggle(index, 'hours', hour)} />{hourLabel(hour)}
+              </label>
+            ))}
+          </div>
+        </div>
+      ))}
+      {value.length < 7 && taken(-1).size < 7 && <button type="button" className="link-button strong" onClick={() => onChange([...value, { days: [], hours: [] }])}>Add a row</button>}
+    </fieldset>
+  )
+}
+
+// A snapshot's cards: bars for percentages, days and hours for activity.
+function BreakdownCards({ account, breakdowns }) {
+  const cards = breakdownsFor(account.platform).filter((card) => breakdowns[card.key])
+  if (!cards.length) return null
+  return (
+    <div className="breakdown-cards">
+      {cards.map((card) => {
+        const value = breakdowns[card.key]
+        if (card.kind === 'times') {
+          return (
+            <div key={card.key} className="breakdown-card">
+              <h4>{card.label}</h4>
+              <ul className="time-list">
+                {value.map((row) => (
+                  <li key={row.days.join()}><strong>{row.days.map((id) => WEEKDAYS.find((day) => day.id === id).label).join(', ')}</strong> {row.hours.map(hourLabel).join(', ')}</li>
+                ))}
+              </ul>
+            </div>
+          )
+        }
+        if (card.kind === 'matrix') {
+          const rowsUsed = card.options.filter((option) => value[option.id])
+          const columnsUsed = card.columns.filter((column) => rowsUsed.some((option) => value[option.id][column.id] !== undefined))
+          const total = (cells) => columnsUsed.reduce((sum, column) => sum + (cells?.[column.id] || 0), 0)
+          return (
+            <div key={card.key} className="breakdown-card breakdown-matrix">
+              <h4>{card.label}</h4>
+              <div className="matrix-scroll">
+                <table>
+                  <thead><tr><th scope="col"><span className="sr-only">Content type</span></th>{columnsUsed.map((column) => <th key={column.id} scope="col">{column.label}</th>)}<th scope="col">Total</th></tr></thead>
+                  <tbody>
+                    {rowsUsed.map((option) => (
+                      <tr key={option.id}><th scope="row">{option.label}</th>{columnsUsed.map((column) => <td key={column.id}>{value[option.id][column.id] === undefined ? '—' : value[option.id][column.id].toLocaleString('en-US')}</td>)}<td>{total(value[option.id]).toLocaleString('en-US')}</td></tr>
+                    ))}
+                  </tbody>
+                  {rowsUsed.length > 1 && (
+                    <tfoot><tr><th scope="row">All</th>{columnsUsed.map((column) => <td key={column.id}>{rowsUsed.reduce((sum, option) => sum + (value[option.id][column.id] || 0), 0).toLocaleString('en-US')}</td>)}<td>{rowsUsed.reduce((sum, option) => sum + total(value[option.id]), 0).toLocaleString('en-US')}</td></tr></tfoot>
+                  )}
+                </table>
+              </div>
+            </div>
+          )
+        }
+        const rows = card.kind === 'shares'
+          ? card.options.filter((option) => value[option.id] !== undefined).map((option) => ({ name: option.label, percent: value[option.id] }))
+          : value
+        return (
+          <div key={card.key} className="breakdown-card">
+            <h4>{card.label}</h4>
+            <ul className="bars">
+              {rows.map((row) => (
+                <li key={row.name}>
+                  <span className="bar-label">{row.name}</span>
+                  <span className="bar-track" aria-hidden="true"><span className="bar-fill" style={{ width: `${Math.min(100, row.percent || 0)}%` }} /></span>
+                  <span className="bar-value">{row.percent === null ? '—' : `${row.percent}%`}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// Manage accounts: every account with Edit, Archive (or Restore) and Delete, and Add account. Deleting asks first and
+// says what goes with it. Closes only with the X or Escape.
+function ManageDialog({ accounts, cards, onClose, onAdd, onEdit, onArchive, onDelete }) {
+  const [confirming, setConfirming] = useState('')
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === 'Escape') onClose() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  return (
+    <div className="dialog-backdrop">
+      <div className="dialog manage-dialog" role="dialog" aria-modal="true" aria-labelledby="manage-accounts-title">
+        <div className="dialog-head">
+          <h2 id="manage-accounts-title">Manage accounts</h2>
+          <button type="button" className="close" aria-label="Close" onClick={onClose}>×</button>
+        </div>
+        {accounts.length ? (
+          <ul className="manage-list">
+            {accounts.map((account) => {
+              const linked = publicationsOfAccount(cards, account.id).length
+              const snapshots = (account.snapshots || []).length
+              return (
+                <li key={account.id} className={account.archived ? 'archived' : ''}>
+                  <div className="manage-who">
+                    <AccountIcon platform={account.platform} size={20} />
+                    <div>
+                      <strong>{accountLabel(account)}</strong>
+                      <span className="muted">{accountPlatformLabel(account.platform)}{account.displayName ? ` · ${account.displayName}` : ''} · {account.archived ? 'Archived' : 'Active'}</span>
+                      {account.profileUrl && <a href={account.profileUrl} target="_blank" rel="noopener noreferrer">Open profile<span className="sr-only"> (opens in a new tab)</span> ↗</a>}
+                    </div>
+                  </div>
+                  {confirming === account.id ? (
+                    <div className="manage-confirm" role="alert">
+                      <p>Delete {accountLabel(account)}? {snapshots ? `Its ${snapshots} snapshot${snapshots === 1 ? '' : 's'} will be deleted. ` : ''}{linked ? `${linked} linked post${linked === 1 ? '' : 's'} will stay, unlinked. ` : ''}This can’t be undone{account.archived ? '' : '; archiving keeps the history instead'}.</p>
+                      <div className="account-actions">
+                        <button type="button" className="button small danger" onClick={() => { onDelete(account); setConfirming('') }}>Yes, delete</button>
+                        <button type="button" className="button small" onClick={() => setConfirming('')}>Keep it</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="account-actions">
+                      <button type="button" className="button small" onClick={() => onEdit(account)}>Edit<span className="sr-only"> {accountLabel(account)}</span></button>
+                      <button type="button" className="button small" onClick={() => onArchive(account, !account.archived)}>{account.archived ? 'Restore' : 'Archive'}<span className="sr-only"> {accountLabel(account)}</span></button>
+                      <button type="button" className="button small" onClick={() => setConfirming(account.id)}>Delete<span className="sr-only"> {accountLabel(account)}</span></button>
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        ) : <p className="muted">No accounts yet.</p>}
+        <div className="dialog-actions">
+          <button type="button" className="button primary" onClick={onAdd}>Add account</button>
+        </div>
+      </div>
     </div>
   )
 }

@@ -1308,7 +1308,7 @@ test('account snapshots through the API: record with approval, platform metrics 
   const week = { captured_at: '2026-12-20T09:30', period_start: '2026-12-14', period_end: '2026-12-20', source: 'screenshot', metrics: { followers: 1080, followers_gained: 95, followers_lost: 15, views: 20400, accounts_reached: 9100, saves: null } }
   const idem = crypto.randomUUID()
   const preview = await call(base, { method: 'POST', body: { ...week, mode: 'preview' } })
-  assert.deepEqual([preview.body.proposed.period_days, preview.body.proposed.metrics.saves, preview.body.proposed.metrics.likes], [7, null, null]) // blank, never 0
+  assert.deepEqual([preview.body.proposed.period_days, preview.body.proposed.metrics.saves, preview.body.proposed.metrics.profile_visits], [7, null, null]) // blank, never 0
   const commit = await call(base, { method: 'POST', headers: { 'Idempotency-Key': idem }, body: { ...week, mode: 'commit', preview_token: preview.body.preview_token, user_approved: true } })
   assert.equal(commit.status, 201)
   const retry = await call(base, { method: 'POST', headers: { 'Idempotency-Key': idem }, body: { ...week, mode: 'commit', preview_token: preview.body.preview_token, user_approved: true } })
@@ -1348,7 +1348,26 @@ test('account snapshots through the API: record with approval, platform metrics 
   assert.deepEqual((await call(`${base}?captured_from=2026-12-14`)).body.snapshots.map((s) => s.id), [id])
   assert.equal((await call(`${base}?captured_from=soon`)).status, 400)
 
+  // Audience and content cards: the platform's own set, checked like the website.
+  assert.ok(read.body.available_breakdowns.some((card) => card.name === 'active_times' && card.kind === 'times'))
+  const igTotals = await call(base, { method: 'POST', body: { captured_at: '2026-12-20T12:00', period_start: '2026-12-14', period_end: '2026-12-20', metrics: { likes: 40 }, mode: 'preview' } })
+  assert.equal(igTotals.body.error.details[0].code, 'not_available') // Instagram interactions go by content type
+  const cards = await approve(base, 'POST', { captured_at: '2026-12-20T12:00', period_start: '2026-12-14', period_end: '2026-12-20', metrics: { saves: 40 }, breakdowns: {
+    gender: { women: 62, men: 37 }, top_countries: [{ name: 'Singapore', percent: 24 }, { name: 'Spain', percent: 11 }], views_by_content_type: { reels: 71, stories: 20, posts: 9 },
+    active_times: [{ days: ['sun', 'sat'], hours: [21, 18] }, { days: ['mon'], hours: [12] }], interactions_by_content_type: { reels: { likes: 1200, reposts: 12 }, stories: { replies: 9 } },
+  } })
+  assert.equal(cards.commit.status, 201)
+  conforms('/api/v1/accounts/{id}/snapshots', 'post', 201, cards.commit.body)
+  const out = cards.commit.body.snapshot
+  assert.deepEqual([out.metrics.saves, out.breakdowns.gender, out.breakdowns.active_times, out.breakdowns.top_cities, out.breakdowns.interactions_by_content_type],
+    [40, { women: 62, men: 37 }, [{ days: ['mon'], hours: [12] }, { days: ['sat', 'sun'], hours: [18, 21] }], null, { reels: { likes: 1200, reposts: 12 }, stories: { replies: 9 } }])
+  assert.ok(!('likes' in out.metrics)) // not offered for Instagram
+  const tooMuch = await call(base, { method: 'POST', body: { captured_at: '2026-12-19T12:00', breakdowns: { gender: { women: 70, men: 40 } }, mode: 'preview' } })
+  assert.equal(tooMuch.body.error.details[0].field, 'breakdowns.gender')
+  const notOnYoutube = await call(`/api/v1/accounts/${yt}/snapshots`, { method: 'POST', body: { captured_at: '2026-12-19T12:00', breakdowns: { interactions_by_content_type: { reels: 50 } }, mode: 'preview' } })
+  assert.equal(notOnYoutube.body.error.details[0].code, 'not_available')
+
   // The website sees the same snapshots on the account.
   const card = (await site('/api/planner')).body.cards.find((item) => item.id === ig)
-  assert.deepEqual(card.snapshots.map((s) => s.metrics.followers), [1000, 1080])
+  assert.deepEqual(card.snapshots.map((s) => s.metrics.followers ?? null), [1000, 1080, null])
 })

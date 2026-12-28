@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { ARTICLE_STATUSES } from '../server/api/articles.mjs'
 import { ACCOUNT_STATUSES } from '../server/api/accounts.mjs'
 import { ACCOUNT_PLATFORMS, DISPLAY_NAME_MAX, HANDLE_MAX, PROFILE_URL_MAX } from '../shared/accounts.mjs'
-import { ACCOUNT_METRICS, ACCOUNT_NOTES_MAX, ACCOUNT_SOURCES } from '../shared/accountAnalytics.mjs'
+import { ACCOUNT_METRICS, ACCOUNT_NOTES_MAX, ACCOUNT_SOURCES, BREAKDOWNS, INTERACTIONS, RANKED_MAX, RANKED_NAME_MAX, WEEKDAYS } from '../shared/accountAnalytics.mjs'
 import { IDEA_FIELDS, GROUPS, PROTECTED_FIELDS, SUMMARY_FIELDS } from '../server/api/fields.mjs'
 import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, REEL_DISTRIBUTIONS, URL_MAX } from '../shared/publishing.mjs'
 import { PLATFORMS } from '../shared/plannerFields.mjs'
@@ -182,7 +182,22 @@ const CONTROL = {
 }
 const idempotencyHeader = (required) => ({ name: 'Idempotency-Key', in: 'header', required: false, description: required ? 'Required when committing. Retrying with the same key and body returns the first result instead of creating again; the same key with a different body is a 409.' : 'Optional when committing: a retry with the same key returns the first result.', schema: { type: 'string', maxLength: 200 } })
 const ACCOUNT_PLATFORM_IDS_LIST = ACCOUNT_PLATFORMS.map((item) => item.id)
-const platformsOfMetric = (metric) => Object.entries(metric.platforms).map(([id, how]) => (how === 'yes' ? id : `${id} (if shown)`)).join(', ')
+function breakdownSchema(card) {
+  const where = `Platforms: ${platformsOfMetric(card)}.`
+  if (card.kind === 'shares') {
+    const ids = [...new Set([...card.options, ...Object.values(card.optionsByPlatform || {}).flat()].map((option) => option.id))]
+    return { type: ['object', 'null'], description: `${card.label}: percent per option. ${where}`, additionalProperties: false, properties: Object.fromEntries(ids.map((id) => [id, { type: ['number', 'null'], minimum: 0, maximum: 100 }])) }
+  }
+  if (card.kind === 'matrix') {
+    const cells = { type: ['object', 'null'], additionalProperties: false, properties: Object.fromEntries(INTERACTIONS.map((column) => [column.id, { type: ['integer', 'null'], minimum: 0 }])) }
+    return { type: ['object', 'null'], description: `${card.label}: a count of each interaction for each content type, e.g. { "reels": { "likes": 1200, "comments": 40 } }. ${where}`, additionalProperties: false, properties: Object.fromEntries(card.options.map((option) => [option.id, cells])) }
+  }
+  if (card.kind === 'ranked') {
+    return { type: ['array', 'null'], maxItems: RANKED_MAX, description: `${card.label}, most first. ${where}`, items: { type: 'object', additionalProperties: false, required: ['name', 'percent'], properties: { name: { type: 'string', maxLength: RANKED_NAME_MAX }, percent: { type: ['number', 'null'], minimum: 0, maximum: 100 } } } }
+  }
+  return { type: ['array', 'null'], maxItems: 7, description: `${card.label}: rows of days, each with its busiest hours (0-23, studio time); each day in one row only, e.g. [{ "days": ["sat", "sun"], "hours": [18, 21] }, { "days": ["mon"], "hours": [12] }]. ${where}`, items: { type: 'object', additionalProperties: false, required: ['days', 'hours'], properties: { days: { type: 'array', minItems: 1, items: { type: 'string', enum: WEEKDAYS.map((day) => day.id) } }, hours: { type: 'array', minItems: 1, items: { type: 'integer', minimum: 0, maximum: 23 } } } } }
+}
+const platformsOfMetric = (metric) => Object.entries(metric.platforms).filter(([, how]) => how !== 'legacy').map(([id, how]) => (how === 'yes' ? id : `${id} (if shown)`)).join(', ')
 const ACCOUNT_SNAPSHOT_INPUT = {
   captured_at: { type: 'string', description: 'When the numbers were read (for a screenshot, when it was taken): studio time like 2026-12-28T09:30, or a timestamp with Z or an offset. Not in the future.' },
   period_start: { type: ['string', 'null'], format: 'date', description: 'First day of the reporting period, e.g. the app’s “Last 7 days”. Needed (with period_end) for any metric other than followers.' },
@@ -191,6 +206,10 @@ const ACCOUNT_SNAPSHOT_INPUT = {
   metrics: {
     type: 'object', additionalProperties: false, description: 'Only metrics the account’s platform has (see available_metrics). Leave out or send null for not recorded; never send 0 for unknown.',
     properties: Object.fromEntries(ACCOUNT_METRICS.map((metric) => [metric.api, { type: [metric.unit === 'count' ? 'integer' : 'number', 'null'], minimum: 0, description: `${metric.label}${metric.pointInTime ? ' (total as of captured_at)' : ''}${metric.unit === 'seconds' ? ', in seconds' : ''}. Platforms: ${platformsOfMetric(metric)}.` }])),
+  },
+  breakdowns: {
+    type: 'object', additionalProperties: false, description: 'Audience and content splits the platform shows (see available_breakdowns). Percentages are of the whole and can’t add up to more than 100. null clears one (on a correction).',
+    properties: Object.fromEntries(BREAKDOWNS.map((card) => [card.api, breakdownSchema(card)])),
   },
   notes: { type: ['string', 'null'], maxLength: ACCOUNT_NOTES_MAX },
 }
@@ -653,7 +672,7 @@ export function buildSpec() {
           },
         },
         AccountSnapshot: {
-          type: 'object', additionalProperties: false, required: ['id', 'captured_at', 'period_start', 'period_end', 'period_days', 'source', 'metrics', 'notes', 'created_at', 'updated_at'],
+          type: 'object', additionalProperties: false, required: ['id', 'captured_at', 'period_start', 'period_end', 'period_days', 'source', 'metrics', 'breakdowns', 'notes', 'created_at', 'updated_at'],
           properties: {
             id: { type: ['string', 'null'] },
             captured_at: { type: 'string', description: 'When the numbers were read (studio time, YYYY-MM-DDTHH:MM).' },
@@ -662,15 +681,19 @@ export function buildSpec() {
             period_days: { type: ['integer', 'null'] },
             source: { type: 'string', enum: ACCOUNT_SOURCES.map((item) => item.id) },
             metrics: { type: 'object', description: 'Every metric the account’s platform has; null = not recorded (never zero). followers is the total as of captured_at; the others cover the period.', additionalProperties: { type: ['number', 'null'] } },
+            breakdowns: { type: 'object', description: 'Every card the platform shows; null = not recorded.', additionalProperties: true },
             notes: { type: ['string', 'null'] }, created_at: { type: ['string', 'null'] }, updated_at: { type: ['string', 'null'] },
           },
         },
         AccountAnalytics: {
-          type: 'object', additionalProperties: false, required: ['account_id', 'platform', 'handle', 'version', 'timezone', 'available_metrics', 'snapshot_count', 'snapshots'],
+          type: 'object', additionalProperties: false, required: ['account_id', 'platform', 'handle', 'version', 'timezone', 'available_metrics', 'available_breakdowns', 'snapshot_count', 'snapshots'],
           properties: {
             account_id: { type: 'string' }, platform: { type: 'string' }, handle: { type: 'string' }, version: { type: 'integer' }, timezone: { type: 'string' },
             available_metrics: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'label', 'unit', 'point_in_time', 'availability'], properties: {
               name: { type: 'string' }, label: { type: 'string' }, unit: { type: 'string', enum: ['count', 'seconds'] }, point_in_time: { type: 'boolean' }, availability: { type: 'string', enum: ['always', 'sometimes'], description: 'sometimes: the app only shows it for some accounts or periods.' },
+            } } },
+            available_breakdowns: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'label', 'kind', 'availability'], properties: {
+              name: { type: 'string' }, label: { type: 'string' }, kind: { type: 'string', enum: ['shares', 'ranked', 'times', 'matrix'] }, options: { type: 'array', items: { type: 'string' } }, columns: { type: 'array', items: { type: 'string' } }, availability: { type: 'string', enum: ['always', 'sometimes'] },
             } } },
             snapshot_count: { type: 'integer', description: 'All snapshots, before any captured_from/captured_to filter.' },
             snapshots: { type: 'array', description: 'Latest capture first. Each is a separate reading: compare them, never add them up (periods may overlap).', items: ref('AccountSnapshot') },

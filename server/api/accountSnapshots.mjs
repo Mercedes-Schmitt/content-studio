@@ -1,7 +1,7 @@
 // Account analytics through the API: reading an account's snapshots, and working out a new snapshot or a correction.
 // The rules are in shared/accountAnalytics.mjs, the same ones the website uses. Nothing here talks to the database.
 import {
-  ACCOUNT_METRICS, ACCOUNT_NOTES_MAX, ACCOUNT_SOURCES, accountSnapshotProblems, accountSnapshotsOf, addAccountSnapshot, metricsFor, periodDays,
+  ACCOUNT_METRICS, ACCOUNT_NOTES_MAX, ACCOUNT_SOURCES, BREAKDOWNS, accountSnapshotProblems, breakdownsFor, checkBreakdown, inputMetricsFor, accountSnapshotsOf, addAccountSnapshot, metricsFor, periodDays,
   updateAccountSnapshot,
 } from '../../shared/accountAnalytics.mjs'
 import { checkMetric } from '../../shared/analytics.mjs'
@@ -24,15 +24,22 @@ export function accountSnapshotOut(account, snapshot) {
     period_end: snapshot.periodEnd || null,
     period_days: periodDays(snapshot.periodStart, snapshot.periodEnd),
     source: snapshot.source,
-    metrics: Object.fromEntries(metricsFor(account.platform).map((metric) => [metric.api, snapshot.metrics[metric.key] ?? null])),
+    // Every metric the platform asks for (null = not recorded), plus any no-longer-asked-for one this snapshot has.
+    metrics: Object.fromEntries(metricsFor(account.platform).filter((metric) => metric.availability !== 'legacy' || snapshot.metrics[metric.key] !== undefined).map((metric) => [metric.api, snapshot.metrics[metric.key] ?? null])),
+    breakdowns: Object.fromEntries(breakdownsFor(account.platform).map((card) => [card.api, snapshot.breakdowns?.[card.key] ?? null])),
     notes: snapshot.notes || null,
     created_at: snapshot.createdAt || null,
     updated_at: snapshot.updatedAt || null,
   }
 }
 
+/** The cards an account's platform shows, for the API: [{ name, label, kind, options?, availability }]. */
+export const accountBreakdownsOut = (platform) => breakdownsFor(platform).map((card) => ({
+  name: card.api, label: card.label, kind: card.kind, ...(card.options && { options: card.options.map((option) => option.id) }), ...(card.columns && { columns: card.columns.map((column) => column.id) }), availability: card.availability === 'yes' ? 'always' : 'sometimes',
+}))
+
 /** The metrics an account can have, for the API: [{ name, label, unit, point_in_time, availability }]. */
-export const accountMetricsOut = (platform) => metricsFor(platform).map((metric) => ({
+export const accountMetricsOut = (platform) => metricsFor(platform).filter((metric) => metric.availability !== 'legacy').map((metric) => ({
   name: metric.api, label: metric.label, unit: metric.unit, point_in_time: Boolean(metric.pointInTime), availability: metric.availability === 'yes' ? 'always' : 'sometimes',
 }))
 
@@ -56,6 +63,7 @@ export function accountAnalyticsOut(row, { from = null, to = null } = {}, timeZo
   return {
     account_id: account.id, platform: account.platform, handle: account.handle, version: row.version, timezone: timeZone,
     available_metrics: accountMetricsOut(account.platform),
+    available_breakdowns: accountBreakdownsOut(account.platform),
     snapshot_count: (account.snapshots || []).length,
     snapshots: snapshots.map((item) => accountSnapshotOut(account, item)),
   }
@@ -66,7 +74,8 @@ function checkKeys(body, allowed) {
   return Object.keys(body).filter((key) => !allowed.includes(key) && !CONTROL.includes(key)).map((key) => fieldError(key, 'unknown_field', `Supported: ${allowed.join(', ')}.`))
 }
 
-function readFields(body, account, timeZone) {
+// existing: the metrics of the snapshot being corrected (a legacy metric it has may still be changed).
+function readFields(body, account, timeZone, existing = {}) {
   const errors = []
   const fields = {}
   if ('captured_at' in body) {
@@ -92,7 +101,7 @@ function readFields(body, account, timeZone) {
   if ('metrics' in body) {
     if (!body.metrics || typeof body.metrics !== 'object' || Array.isArray(body.metrics)) errors.push(fieldError('metrics', 'invalid_type', 'metrics must be an object, e.g. { "followers": 12400, "views": 80500 }.'))
     else {
-      const available = metricsFor(account.platform)
+      const available = inputMetricsFor(account.platform, existing)
       fields.metrics = {}
       for (const [name, raw] of Object.entries(body.metrics)) {
         const metric = BY_API[name]
@@ -101,6 +110,22 @@ function readFields(body, account, timeZone) {
         const result = checkMetric(metric, raw)
         if (result.error) errors.push(fieldError(`metrics.${name}`, 'invalid_value', result.error))
         else fields.metrics[metric.key] = result.value
+      }
+    }
+  }
+  if ('breakdowns' in body) {
+    if (!body.breakdowns || typeof body.breakdowns !== 'object' || Array.isArray(body.breakdowns)) errors.push(fieldError('breakdowns', 'invalid_type', 'breakdowns must be an object, e.g. { "gender": { "women": 60, "men": 40 } }.'))
+    else {
+      const available = breakdownsFor(account.platform)
+      fields.breakdowns = {}
+      for (const [name, raw] of Object.entries(body.breakdowns)) {
+        const known = BREAKDOWNS.find((card) => card.api === name)
+        const card = available.find((item) => item.api === name)
+        if (!known) { errors.push(fieldError(`breakdowns.${name}`, 'unknown_field', `Unknown breakdown. For ${account.platform}: ${available.map((item) => item.api).join(', ')}.`)); continue }
+        if (!card) { errors.push(fieldError(`breakdowns.${name}`, 'not_available', `${name} isn’t shown for ${account.platform} accounts. For ${account.platform}: ${available.map((item) => item.api).join(', ')}.`)); continue }
+        const result = checkBreakdown(card, raw)
+        if (result.error) errors.push(fieldError(`breakdowns.${name}`, 'invalid_value', result.error))
+        else fields.breakdowns[card.key] = result.value
       }
     }
   }
@@ -119,14 +144,15 @@ const cleaned = (card) => cleanCards([card]).find((item) => item.id === card.id)
  * { card, snapshot }.
  */
 export function planAccountSnapshotCreate(body, row, { snapshotId, now, timeZone }) {
-  const errors = checkKeys(body, ['captured_at', 'period_start', 'period_end', 'source', 'metrics', 'notes'])
+  const errors = checkKeys(body, ['captured_at', 'period_start', 'period_end', 'source', 'metrics', 'breakdowns', 'notes'])
   if (!('captured_at' in body)) errors.push(fieldError('captured_at', 'required', 'Send when the numbers were read (for a screenshot, when it was taken), e.g. 2026-12-28T09:30.'))
   const { fields, errors: fieldErrors } = readFields(body, row.card, timeZone)
   errors.push(...fieldErrors)
   if (errors.length) throw new ApiError(400, 'validation_failed', 'The snapshot isn’t valid.', errors)
   const nowIso = new Date(now).toISOString()
   const metrics = Object.fromEntries(Object.entries(fields.metrics || {}).filter(([, value]) => value !== null))
-  const snapshot = { id: snapshotId, capturedAt: fields.capturedAt, periodStart: fields.periodStart || '', periodEnd: fields.periodEnd || '', createdAt: nowIso, updatedAt: nowIso, source: fields.source || 'manual', metrics, notes: fields.notes || '' }
+  const breakdowns = Object.fromEntries(Object.entries(fields.breakdowns || {}).filter(([, value]) => value !== null))
+  const snapshot = { id: snapshotId, capturedAt: fields.capturedAt, periodStart: fields.periodStart || '', periodEnd: fields.periodEnd || '', createdAt: nowIso, updatedAt: nowIso, source: fields.source || 'manual', metrics, breakdowns, notes: fields.notes || '' }
   const problems = accountSnapshotProblems(row.card, snapshot, { now: localNow(timeZone, new Date(now)) })
   if (problems.length) refuse(problems)
   const card = cleaned({ ...addAccountSnapshot(row.card, snapshot), updated: nowIso })
@@ -140,12 +166,14 @@ export function planAccountSnapshotCreate(body, row, { snapshotId, now, timeZone
 export function planAccountSnapshotUpdate(body, row, snapshotId, { now, timeZone }) {
   const before = (row.card.snapshots || []).find((item) => item.id === snapshotId)
   if (!before) throw new ApiError(404, 'not_found', 'This account has no snapshot with that id.')
-  const errors = checkKeys(body, ['captured_at', 'period_start', 'period_end', 'source', 'metrics', 'notes'])
-  const { fields, errors: fieldErrors } = readFields(body, row.card, timeZone)
+  const errors = checkKeys(body, ['captured_at', 'period_start', 'period_end', 'source', 'metrics', 'breakdowns', 'notes'])
+  const { fields, errors: fieldErrors } = readFields(body, row.card, timeZone, before.metrics)
   errors.push(...fieldErrors)
   if (errors.length) throw new ApiError(400, 'validation_failed', 'The changes aren’t valid.', errors)
   const metrics = { ...before.metrics }
   for (const [key, value] of Object.entries(fields.metrics || {})) { if (value === null) delete metrics[key]; else metrics[key] = value }
+  const breakdowns = { ...(before.breakdowns || {}) }
+  for (const [key, value] of Object.entries(fields.breakdowns || {})) { if (value === null) delete breakdowns[key]; else breakdowns[key] = value }
   const next = {
     ...before,
     capturedAt: fields.capturedAt ?? before.capturedAt,
@@ -154,12 +182,14 @@ export function planAccountSnapshotUpdate(body, row, snapshotId, { now, timeZone
     source: fields.source ?? before.source,
     notes: fields.notes ?? before.notes,
     metrics,
+    breakdowns,
   }
   const a = accountSnapshotOut(row.card, before)
   const b = accountSnapshotOut(row.card, next)
   const changes = []
   for (const key of ['captured_at', 'period_start', 'period_end', 'source', 'notes']) if (a[key] !== b[key]) changes.push({ field: key, current: a[key], proposed: b[key] })
   for (const name of Object.keys(a.metrics)) if (a.metrics[name] !== b.metrics[name]) changes.push({ field: `metrics.${name}`, current: a.metrics[name], proposed: b.metrics[name] })
+  for (const name of Object.keys(a.breakdowns)) if (JSON.stringify(a.breakdowns[name]) !== JSON.stringify(b.breakdowns[name])) changes.push({ field: `breakdowns.${name}`, current: a.breakdowns[name], proposed: b.breakdowns[name] })
   if (!changes.length) return { card: row.card, snapshot: before, changes }
   const problems = accountSnapshotProblems(row.card, next, { now: localNow(timeZone, new Date(now)), replacing: before.id })
   if (problems.length) refuse(problems)

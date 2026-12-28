@@ -82,3 +82,62 @@ test('reporting periods: days counted with both ends, presets end on the capture
   assert.equal(periodLabel('2026-12-22', '2026-12-28'), '7 days: Dec 22 – Dec 28')
   assert.equal(periodDays('', '2026-12-28'), null)
 })
+
+test('Instagram interactions are asked for per content type, not as account totals; values already saved are kept', async () => {
+  const { inputMetricsFor } = await import('./accountAnalytics.mjs')
+  const asked = (platform, existing) => inputMetricsFor(platform, existing).map((m) => m.key)
+  for (const key of ['likes', 'comments', 'shares', 'reposts', 'replies']) assert.ok(!asked('instagram').includes(key), `${key} isn't asked for on Instagram`)
+  assert.ok(asked('instagram').includes('saves'))
+  assert.ok(asked('instagram', { likes: 40 }).includes('likes')) // a snapshot that has it can still be corrected
+  assert.ok(asked('tiktok').includes('likes') && asked('tiktok').includes('reposts'))
+  const [kept] = cleanAccountSnapshots([snap('old', '2026-12-28T09:00', { likes: 40, replies: 3 })], 'instagram')
+  assert.deepEqual(kept.metrics, { likes: 40, replies: 3 })
+})
+
+test('audience and content cards differ by platform and are checked', async () => {
+  const { breakdownsFor, checkBreakdown, cleanBreakdowns } = await import('./accountAnalytics.mjs')
+  assert.deepEqual(breakdownsFor('instagram').map((c) => c.key), ['activeTimes', 'topCountries', 'topCities', 'ageRanges', 'gender', 'viewsByContentType', 'interactionsByContentType'])
+  assert.deepEqual(breakdownsFor('tiktok').map((c) => c.key), ['activeTimes', 'topCountries', 'topCities', 'topLanguages', 'ageRanges', 'gender'])
+  assert.deepEqual(breakdownsFor('youtube').find((c) => c.key === 'viewsByContentType').options.map((o) => o.id), ['videos', 'shorts', 'live', 'posts'])
+  const card = (platform, key) => breakdownsFor(platform).find((c) => c.key === key)
+  // Shares: known options only, percentages, never more than 100% together; blanks are left out.
+  assert.deepEqual(checkBreakdown(card('instagram', 'gender'), { women: 61.5, men: 37, other: '' }).value, { women: 61.5, men: 37 })
+  assert.match(checkBreakdown(card('instagram', 'gender'), { women: 70, men: 40 }).error, /more than 100%/)
+  assert.match(checkBreakdown(card('instagram', 'gender'), { nonbinary: 5 }).error, /unknown option/)
+  assert.equal(checkBreakdown(card('instagram', 'gender'), {}).value, null)
+  // Ranked lists: names needed, no repeats, at most 10.
+  assert.deepEqual(checkBreakdown(card('tiktok', 'topCountries'), [{ name: ' Singapore ', percent: 22.4 }, { name: '', percent: '' }, { name: 'Spain', percent: null }]).value, [{ name: 'Singapore', percent: 22.4 }, { name: 'Spain', percent: null }])
+  assert.match(checkBreakdown(card('tiktok', 'topCountries'), [{ name: 'Spain', percent: 5 }, { name: 'spain', percent: 4 }]).error, /twice/)
+  assert.match(checkBreakdown(card('tiktok', 'topCountries'), [{ name: '', percent: 5 }]).error, /needs a name/)
+  // Active times: rows of days, each with its own times; each day in one row; the first single version still reads.
+  assert.deepEqual(checkBreakdown(card('instagram', 'activeTimes'), [{ days: ['mon'], hours: [12] }, { days: ['sun', 'sat'], hours: [21, 18, 21] }, { days: [], hours: [] }]).value,
+    [{ days: ['mon'], hours: [12] }, { days: ['sat', 'sun'], hours: [18, 21] }])
+  assert.deepEqual(checkBreakdown(card('instagram', 'activeTimes'), { days: ['sat'], hours: [9] }).value, [{ days: ['sat'], hours: [9] }])
+  assert.match(checkBreakdown(card('instagram', 'activeTimes'), [{ days: ['sat'], hours: [9] }, { days: ['sat'], hours: [20] }]).error, /Sat is in more than one row/)
+  assert.match(checkBreakdown(card('instagram', 'activeTimes'), [{ days: ['sat'], hours: [] }]).error, /pick the times for Sat/)
+  assert.match(checkBreakdown(card('instagram', 'activeTimes'), [{ days: [], hours: [18] }]).error, /pick the days for 18:00/)
+  assert.match(checkBreakdown(card('instagram', 'activeTimes'), [{ days: ['mon'], hours: [24] }]).error, /0 to 23/)
+  // Interactions by content type: whole-number counts per content type and interaction.
+  assert.deepEqual(checkBreakdown(card('instagram', 'interactionsByContentType'), { reels: { likes: 1200, comments: 40, saves: '' }, stories: { replies: 9 }, posts: null }).value, { reels: { likes: 1200, comments: 40 }, stories: { replies: 9 } })
+  assert.match(checkBreakdown(card('instagram', 'interactionsByContentType'), { reels: { views: 5 } }).error, /unknown interaction/)
+  assert.match(checkBreakdown(card('instagram', 'interactionsByContentType'), { reels: { likes: 1.5 } }).error, /whole number/)
+  // Stored: only the platform's cards.
+  assert.deepEqual(Object.keys(cleanBreakdowns({ gender: { women: 50 }, interactionsByContentType: { reels: { likes: 80 } }, topLanguages: [{ name: 'English', percent: 70 }] }, 'tiktok')), ['topLanguages', 'gender'])
+})
+
+test('top countries and cities only take real places from the list', async () => {
+  const { breakdownsFor, checkBreakdown, cleanBreakdowns } = await import('./accountAnalytics.mjs')
+  const { COUNTRIES, CITIES } = await import('./places.mjs')
+  const card = (key) => breakdownsFor('instagram').find((c) => c.key === key)
+  assert.deepEqual(checkBreakdown(card('topCountries'), [{ name: 'spain', percent: 18 }, { name: 'Singapore', percent: 30 }]).value, [{ name: 'Spain', percent: 18 }, { name: 'Singapore', percent: 30 }])
+  assert.match(checkBreakdown(card('topCountries'), [{ name: 'Spian', percent: 18 }]).error, /“Spian” isn’t a country on the list/)
+  assert.deepEqual(checkBreakdown(card('topCities'), [{ name: 'madrid, spain', percent: 6 }, { name: 'Singapore', percent: 30 }]).value, [{ name: 'Madrid, Spain', percent: 6 }, { name: 'Singapore, Singapore', percent: 30 }])
+  assert.match(checkBreakdown(card('topCities'), [{ name: 'Valencia', percent: 4 }]).error, /isn’t a city on the list/) // Spain or Venezuela: pick one
+  assert.match(checkBreakdown(card('topCities'), [{ name: 'Atlantis', percent: 4 }]).error, /isn’t a city on the list/)
+  // Stored before the lists: kept as it was, not dropped.
+  assert.deepEqual(cleanBreakdowns({ topCities: [{ name: 'Old Town', percent: 3 }] }, 'instagram').topCities, [{ name: 'Old Town', percent: 3 }])
+  // Every city's country is a real country, and nothing is listed twice.
+  for (const city of CITIES) assert.ok(COUNTRIES.includes(city.slice(city.lastIndexOf(', ') + 2)), city)
+  assert.equal(new Set(CITIES).size, CITIES.length)
+  assert.equal(new Set(COUNTRIES).size, COUNTRIES.length)
+})

@@ -3325,7 +3325,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Likes. Platforms: instagram, tiktok, youtube."
+                        "description": "Likes. Platforms: tiktok, youtube."
                       },
                       "comments": {
                         "type": [
@@ -3333,7 +3333,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Comments. Platforms: instagram, tiktok, youtube."
+                        "description": "Comments. Platforms: tiktok, youtube."
                       },
                       "shares": {
                         "type": [
@@ -3341,7 +3341,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Shares. Platforms: instagram, tiktok, youtube."
+                        "description": "Shares. Platforms: tiktok, youtube."
                       },
                       "saves": {
                         "type": [
@@ -3350,6 +3350,22 @@
                         ],
                         "minimum": 0,
                         "description": "Saves. Platforms: instagram, tiktok (if shown)."
+                      },
+                      "reposts": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Reposts. Platforms: tiktok (if shown)."
+                      },
+                      "replies": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Replies. Platforms: ."
                       },
                       "watch_time_seconds": {
                         "type": [
@@ -3374,6 +3390,569 @@
                         ],
                         "minimum": 0,
                         "description": "External link clicks. Platforms: instagram (if shown), tiktok (if shown), youtube (if shown)."
+                      }
+                    }
+                  },
+                  "breakdowns": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Audience and content splits the platform shows (see available_breakdowns). Percentages are of the whole and can’t add up to more than 100. null clears one (on a correction).",
+                    "properties": {
+                      "active_times": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 7,
+                        "description": "When followers are most active: rows of days, each with its busiest hours (0-23, studio time); each day in one row only, e.g. [{ \"days\": [\"sat\", \"sun\"], \"hours\": [18, 21] }, { \"days\": [\"mon\"], \"hours\": [12] }]. Platforms: instagram, tiktok, youtube.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "days",
+                            "hours"
+                          ],
+                          "properties": {
+                            "days": {
+                              "type": "array",
+                              "minItems": 1,
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "mon",
+                                  "tue",
+                                  "wed",
+                                  "thu",
+                                  "fri",
+                                  "sat",
+                                  "sun"
+                                ]
+                              }
+                            },
+                            "hours": {
+                              "type": "array",
+                              "minItems": 1,
+                              "items": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 23
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "top_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top countries, most first. Platforms: instagram, tiktok, youtube.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "top_cities": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top cities, most first. Platforms: instagram, tiktok, youtube (if shown).",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "top_languages": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top languages, most first. Platforms: tiktok (if shown), youtube (if shown).",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "age_ranges": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Age ranges: percent per option. Platforms: instagram, tiktok, youtube.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "13-17": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55-64": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "65+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Gender: percent per option. Platforms: instagram, tiktok, youtube.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "views_by_content_type": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Views by content type: percent per option. Platforms: instagram, youtube (if shown).",
+                        "additionalProperties": false,
+                        "properties": {
+                          "reels": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "stories": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "posts": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "videos": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "live": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "shorts": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "interactions_by_content_type": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Interactions by content type: a count of each interaction for each content type, e.g. { \"reels\": { \"likes\": 1200, \"comments\": 40 } }. Platforms: instagram.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "reels": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "stories": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "posts": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "videos": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "live": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          }
+                        }
                       }
                     }
                   },
@@ -3601,7 +4180,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Likes. Platforms: instagram, tiktok, youtube."
+                        "description": "Likes. Platforms: tiktok, youtube."
                       },
                       "comments": {
                         "type": [
@@ -3609,7 +4188,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Comments. Platforms: instagram, tiktok, youtube."
+                        "description": "Comments. Platforms: tiktok, youtube."
                       },
                       "shares": {
                         "type": [
@@ -3617,7 +4196,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Shares. Platforms: instagram, tiktok, youtube."
+                        "description": "Shares. Platforms: tiktok, youtube."
                       },
                       "saves": {
                         "type": [
@@ -3626,6 +4205,22 @@
                         ],
                         "minimum": 0,
                         "description": "Saves. Platforms: instagram, tiktok (if shown)."
+                      },
+                      "reposts": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Reposts. Platforms: tiktok (if shown)."
+                      },
+                      "replies": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "minimum": 0,
+                        "description": "Replies. Platforms: ."
                       },
                       "watch_time_seconds": {
                         "type": [
@@ -3650,6 +4245,569 @@
                         ],
                         "minimum": 0,
                         "description": "External link clicks. Platforms: instagram (if shown), tiktok (if shown), youtube (if shown)."
+                      }
+                    }
+                  },
+                  "breakdowns": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Audience and content splits the platform shows (see available_breakdowns). Percentages are of the whole and can’t add up to more than 100. null clears one (on a correction).",
+                    "properties": {
+                      "active_times": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 7,
+                        "description": "When followers are most active: rows of days, each with its busiest hours (0-23, studio time); each day in one row only, e.g. [{ \"days\": [\"sat\", \"sun\"], \"hours\": [18, 21] }, { \"days\": [\"mon\"], \"hours\": [12] }]. Platforms: instagram, tiktok, youtube.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "days",
+                            "hours"
+                          ],
+                          "properties": {
+                            "days": {
+                              "type": "array",
+                              "minItems": 1,
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "mon",
+                                  "tue",
+                                  "wed",
+                                  "thu",
+                                  "fri",
+                                  "sat",
+                                  "sun"
+                                ]
+                              }
+                            },
+                            "hours": {
+                              "type": "array",
+                              "minItems": 1,
+                              "items": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 23
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "top_countries": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top countries, most first. Platforms: instagram, tiktok, youtube.",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "top_cities": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top cities, most first. Platforms: instagram, tiktok, youtube (if shown).",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "top_languages": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "maxItems": 10,
+                        "description": "Top languages, most first. Platforms: tiktok (if shown), youtube (if shown).",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "percent"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "maxLength": 60
+                            },
+                            "percent": {
+                              "type": [
+                                "number",
+                                "null"
+                              ],
+                              "minimum": 0,
+                              "maximum": 100
+                            }
+                          }
+                        }
+                      },
+                      "age_ranges": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Age ranges: percent per option. Platforms: instagram, tiktok, youtube.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "13-17": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "18-24": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "25-34": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "35-44": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "45-54": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "55-64": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "65+": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "gender": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Gender: percent per option. Platforms: instagram, tiktok, youtube.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "women": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "men": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "other": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "views_by_content_type": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Views by content type: percent per option. Platforms: instagram, youtube (if shown).",
+                        "additionalProperties": false,
+                        "properties": {
+                          "reels": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "stories": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "posts": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "videos": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "live": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "shorts": {
+                            "type": [
+                              "number",
+                              "null"
+                            ],
+                            "minimum": 0,
+                            "maximum": 100
+                          }
+                        }
+                      },
+                      "interactions_by_content_type": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Interactions by content type: a count of each interaction for each content type, e.g. { \"reels\": { \"likes\": 1200, \"comments\": 40 } }. Platforms: instagram.",
+                        "additionalProperties": false,
+                        "properties": {
+                          "reels": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "stories": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "posts": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "videos": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          },
+                          "live": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "likes": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "comments": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "reposts": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "shares": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "saves": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              },
+                              "replies": {
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "minimum": 0
+                              }
+                            }
+                          }
+                        }
                       }
                     }
                   },
@@ -6920,6 +8078,7 @@
           "period_days",
           "source",
           "metrics",
+          "breakdowns",
           "notes",
           "created_at",
           "updated_at"
@@ -6974,6 +8133,11 @@
               ]
             }
           },
+          "breakdowns": {
+            "type": "object",
+            "description": "Every card the platform shows; null = not recorded.",
+            "additionalProperties": true
+          },
           "notes": {
             "type": [
               "string",
@@ -7004,6 +8168,7 @@
           "version",
           "timezone",
           "available_metrics",
+          "available_breakdowns",
           "snapshot_count",
           "snapshots"
         ],
@@ -7059,6 +8224,55 @@
                     "sometimes"
                   ],
                   "description": "sometimes: the app only shows it for some accounts or periods."
+                }
+              }
+            }
+          },
+          "available_breakdowns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "label",
+                "kind",
+                "availability"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "shares",
+                    "ranked",
+                    "times",
+                    "matrix"
+                  ]
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "columns": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "availability": {
+                  "type": "string",
+                  "enum": [
+                    "always",
+                    "sometimes"
+                  ]
                 }
               }
             }

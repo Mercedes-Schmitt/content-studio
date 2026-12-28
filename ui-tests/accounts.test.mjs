@@ -37,8 +37,23 @@ const card = async (id) => (await studio.fake.sql('select data from studio_cards
 const accounts = async () => (await studio.fake.sql("select data from studio_cards where data->>'kind' = 'account' order by data->>'handle'")).rows.map((row) => row.data)
 const until = async (check) => { for (let i = 0; i < 50; i += 1) { if (await check()) return; await new Promise((r) => setTimeout(r, 100)) } throw new Error('timed out') }
 const text = (page, selector) => page.$eval(selector, (node) => node.textContent.replace(/\s+/g, ' ').trim())
+// Manage accounts (top right) holds Add account, and Edit / Archive / Restore / Delete for each account.
+const openManage = async (page) => {
+  if (!(await page.$('.manage-dialog'))) await click(page, 'Manage accounts', '.accounts-head')
+  await page.waitForSelector('.manage-dialog')
+}
+const manage = async (page, action, handle, platform = '') => {
+  await openManage(page)
+  await page.evaluate((label, network) => {
+    const rows = [...document.querySelectorAll('.manage-list li')].filter((row) => !network || row.querySelector('.muted').textContent.startsWith(network))
+    const button = rows.flatMap((row) => [...row.querySelectorAll('button')]).find((node) => node.textContent.replace(/\s+/g, ' ').trim() === label)
+    if (!button) throw new Error(`No button "${label}"`)
+    button.click()
+  }, `${action} @${handle}`, platform)
+}
 const addAccount = async (page, platform, handle) => {
-  await click(page, 'Add account', '.accounts-head')
+  await openManage(page)
+  await click(page, 'Add account', '.manage-dialog')
   await page.waitForSelector('.dialog select')
   await set(page, '.dialog select', platform)
   await set(page, '.dialog .handle-input input', handle)
@@ -94,11 +109,12 @@ test('Account Analytics: empty state, adding accounts, linking existing publicat
   assert.equal(await page.$('[aria-labelledby="link-account-title"]'), null)
   assert.deepEqual(await page.$$eval('.account-tab', (nodes) => nodes.map((node) => node.textContent.replace(/ on .*/, ''))), ['@actuallyonmymind', '@mercedes.schmitt'])
 
+  // There's no details card under the tabs any more: account actions live in Manage accounts.
+  assert.equal(await page.$('.account-details'), null)
   // Archive: off the tabs (history kept), back with Show archived.
-  await page.goto(`${studio.url}/#analytics/accounts/${ig.id}`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.account-details')
-  await click(page, 'Archive', '.account-details')
+  await manage(page, 'Archive', 'mercedes.schmitt')
   await until(async () => (await card(ig.id)).archived === true)
+  await page.click('.manage-dialog .close')
   await page.goto(`${studio.url}/#analytics/accounts`, { waitUntil: 'networkidle0' })
   await page.waitForSelector('.account-tab')
   assert.equal(await page.$$eval('.account-tab', (nodes) => nodes.length), 1)
@@ -107,9 +123,10 @@ test('Account Analytics: empty state, adding accounts, linking existing publicat
   assert.equal((await card('reel')).publications['ig-reel'].account, ig.id)
   // An archived account's own address opens it (with the archived tabs shown).
   await page.goto(`${studio.url}/#analytics/accounts/${ig.id}`, { waitUntil: 'networkidle0' })
-  await page.waitForFunction(() => [...document.querySelectorAll('.account-details button')].some((node) => node.textContent === 'Restore'))
-  await click(page, 'Restore', '.account-details')
+  await page.waitForSelector('.account-archived-note')
+  await manage(page, 'Restore', 'mercedes.schmitt')
   await until(async () => (await card(ig.id)).archived === false)
+  await page.click('.manage-dialog .close')
   assert.deepEqual(errors, [])
   await page.close()
 })
@@ -212,15 +229,92 @@ test('account tab: published content is posted only, newest first, with Open ide
   await page.close()
 })
 
+test('audience cards are the platform’s own; deleting an account asks first, removes its snapshots and unlinks its posts', async () => {
+  const page = await browser.newPage()
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.setViewport({ width: 1280, height: 900 })
+  const tt = (await accounts()).find((item) => item.platform === 'tiktok')
+  await page.goto(`${studio.url}/#analytics/accounts/${tt.id}`, { waitUntil: 'networkidle0' })
+  await click(page, 'Add snapshot', '.account-snapshots')
+  await page.waitForSelector('.snapshot-dialog')
+  const legends = await page.$$eval('.card-input legend', (nodes) => nodes.map((node) => node.textContent))
+  assert.ok(legends.includes('When followers are most active') && legends.includes('Top languages (if shown)'))
+  assert.ok(!legends.some((item) => item.startsWith('Views by content type')), 'TikTok has no content-type split')
+  const labels = await page.$$eval('.snapshot-metrics label', (nodes) => nodes.map((node) => node.firstChild.textContent.trim()))
+  assert.ok(labels.includes('Reposts'))
+  // Gender over 100% is refused; then a valid gender split, a top country and the busiest days and hours.
+  const typeIn = (selector, value) => set(page, selector, value)
+  const genderBox = (option) => `.card-input:has(legend) input[type="text"]`
+  void genderBox
+  await page.evaluate(() => {
+    const field = [...document.querySelectorAll('.card-input')].find((node) => node.querySelector('legend').textContent === 'Gender')
+    const [women, men] = field.querySelectorAll('input')
+    for (const [box, val] of [[women, '70'], [men, '40%']]) { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, val); box.dispatchEvent(new Event('input', { bubbles: true })) }
+  })
+  await typeIn('.snapshot-dialog input[type="datetime-local"]', '2026-12-26T20:00')
+  await click(page, 'Add snapshot', '.snapshot-dialog')
+  assert.match(await text(page, '.snapshot-dialog [role="alert"]'), /Gender adds up to 110%/)
+  await page.evaluate(() => {
+    const setBox = (box, val) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, val); box.dispatchEvent(new Event('input', { bubbles: true })) }
+    const field = (name) => [...document.querySelectorAll('.card-input')].find((node) => node.querySelector('legend').textContent.startsWith(name))
+    setBox(field('Gender').querySelectorAll('input')[1], '30')
+    setBox(field('Top countries').querySelector('input[aria-label="Top countries 1: name"]'), 'Singapore')
+    setBox(field('Top countries').querySelector('input[aria-label="Top countries 1: percent"]'), '24')
+    const row = (n) => field('When followers').querySelectorAll('.time-row')[n]
+    for (const name of ['Sat', 'Sun', '18:00', '21:00']) [...row(0).querySelectorAll('label')].find((node) => node.textContent === name).querySelector('input').click()
+  })
+  // A second row for a day with other times; a day already in row 1 can't be picked again.
+  await click(page, 'Add a row', '.snapshot-dialog')
+  await page.evaluate(() => {
+    const field = [...document.querySelectorAll('.card-input')].find((node) => node.querySelector('legend').textContent.startsWith('When followers'))
+    const second = field.querySelectorAll('.time-row')[1]
+    const pill = (name) => [...second.querySelectorAll('label')].find((node) => node.textContent === name).querySelector('input')
+    if (!pill('Sat').disabled) throw new Error('Sat is already in row 1')
+    pill('Mon').click(); pill('12:00').click()
+  })
+  // A country that isn't real is refused; the box suggests real ones.
+  assert.equal(await page.$eval('input[aria-label="Top countries 1: name"]', (node) => node.getAttribute('list')), 'places-countries')
+  assert.ok(await page.$eval('#places-countries', (node) => node.options.length > 190))
+  await set(page, 'input[aria-label="Top countries 1: name"]', 'Singapre')
+  await click(page, 'Add snapshot', '.snapshot-dialog')
+  assert.match(await text(page, '.snapshot-dialog [role="alert"]'), /“Singapre” isn’t a country on the list/)
+  await set(page, 'input[aria-label="Top countries 1: name"]', 'singapore')
+  await click(page, 'Add snapshot', '.snapshot-dialog')
+  await until(async () => (await card(tt.id)).snapshots?.length === 1)
+  assert.deepEqual((await card(tt.id)).snapshots[0].breakdowns, { activeTimes: [{ days: ['mon'], hours: [12] }, { days: ['sat', 'sun'], hours: [18, 21] }], topCountries: [{ name: 'Singapore', percent: 24 }], gender: { women: 70, men: 30 } })
+  await page.waitForSelector('.breakdown-card')
+  assert.match(await text(page, '.breakdown-cards'), /Mon\s*12:00\s*Sat, Sun\s*18:00, 21:00/)
+  assert.match(await text(page, '.breakdown-cards'), /Women\s*70%/)
+
+  // Delete: asks first and says what goes; posts stay, unlinked.
+  const linked = await studio.fake.sql("select id from studio_cards where data->'publications'->'tiktok'->>'account' = $1", [tt.id])
+  assert.ok(linked.rows.length >= 1)
+  await manage(page, 'Delete', tt.handle, 'TikTok')
+  assert.match(await text(page, '.manage-confirm'), /Its 1 snapshot will be deleted\. 1 linked post will stay, unlinked\. This can’t be undone; archiving keeps the history instead\./)
+  await click(page, 'Keep it', '.manage-confirm')
+  assert.ok(await card(tt.id))
+  await manage(page, 'Delete', tt.handle, 'TikTok')
+  await click(page, 'Yes, delete', '.manage-confirm')
+  await until(async () => !(await card(tt.id)))
+  const reel = await card(linked.rows[0].id)
+  assert.equal(reel.publications.tiktok?.account, undefined)
+  assert.ok(reel.platforms.includes('tiktok'))
+  assert.deepEqual(errors, [])
+  await page.close()
+})
+
 test('Account Analytics fits a phone: tabs, details and the content list', async () => {
   const page = await browser.newPage()
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
   await page.goto(`${studio.url}/#analytics/accounts`, { waitUntil: 'networkidle0' })
-  await page.waitForSelector('.account-details')
+  await page.waitForSelector('.account-tab')
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
   const tabHeight = await page.$eval('.account-tab', (node) => node.getBoundingClientRect().height)
   assert.ok(tabHeight >= 44, 'tabs are big enough to tap')
-  await click(page, 'Add account', '.accounts-head')
+  await openManage(page)
+  assert.equal(await page.evaluate(() => document.querySelector('.manage-dialog').getBoundingClientRect().right <= window.innerWidth), true)
+  await click(page, 'Add account', '.manage-dialog')
   await page.waitForSelector('.dialog .handle-input input')
   assert.equal(await page.$eval('.dialog .handle-input input', (node) => getComputedStyle(node).fontSize), '16px') // no zoom on focus
   assert.equal(await page.evaluate(() => document.querySelector('.dialog').getBoundingClientRect().right <= window.innerWidth), true)
