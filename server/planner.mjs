@@ -64,6 +64,8 @@ export function cleanCards(input) {
         effort: EFFORT_IDS.includes(raw.effort) ? raw.effort : '',
         preferredHook: hooks.includes(preferredHook) ? preferredHook : '',
         shots: cleanShots(raw.shots),
+        // Hours spent making it (optional): kept only when it's a sensible number.
+        ...(Number.isFinite(raw.productionHours) && raw.productionHours >= 0 && raw.productionHours <= 1000 && { productionHours: Math.round(raw.productionHours * 100) / 100 }),
         // The blog article this idea became (its file name in the site repo), linked on the Blog Articles page.
         ...(ARTICLE_SLUG.test(String(raw.article || '')) && { article: raw.article }),
         // Position in the backlog (lower = higher up). Missing on ideas that haven't been ranked yet.

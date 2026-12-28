@@ -4,9 +4,9 @@
 //   npm run api:docs -- --check  fails if the committed file is out of date (run by the tests)
 import { readFileSync, writeFileSync } from 'node:fs'
 import { IDEA_FIELDS, GROUPS, PROTECTED_FIELDS, SUMMARY_FIELDS } from '../server/api/fields.mjs'
-import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, URL_MAX } from '../shared/publishing.mjs'
+import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, REEL_DISTRIBUTIONS, URL_MAX } from '../shared/publishing.mjs'
 import { PLATFORMS } from '../shared/plannerFields.mjs'
-import { METRICS, NOTES_MAX, RATES, SOURCES } from '../shared/analytics.mjs'
+import { METRICS, NOTES_MAX, RATES, SCOPES, SOURCES } from '../shared/analytics.mjs'
 import { BATCH_MAX } from '../server/api/analytics.mjs'
 import { MOVES_MAX } from '../server/api/backlog.mjs'
 const PLATFORM_IDS = PLATFORMS.map((p) => p.id)
@@ -29,6 +29,7 @@ function valueSchema(field) {
     case 'enum': return { type: 'string', enum: field.values }
     case 'enums': return { type: 'array', items: { type: 'string', enum: field.values }, uniqueItems: true }
     case 'date': return { type: 'string', format: 'date' }
+    case 'number': return { type: 'number', minimum: field.min, maximum: field.max, description: field.name === 'production_hours' ? 'Hours spent making it (filming, editing and writing together), to weigh effort against results. null clears it.' : undefined }
     case 'series': return { type: 'string', description: 'A series id from GET /api/v1/content-metadata.' }
     case 'strings': return { type: 'array', items: { type: 'string', maxLength: field.max }, maxItems: field.maxItems }
     case 'shots': return { type: 'array', maxItems: field.maxItems, items: { oneOf: [{ type: 'string', maxLength: field.max }, { ...SHOT, properties: { ...SHOT.properties, text: { type: 'string', maxLength: field.max } } }] } }
@@ -43,16 +44,20 @@ const PUBLICATION_INPUT = {
     platform: { type: 'string', enum: PLATFORM_IDS, description: 'Must be one of the idea’s platforms (after this request).' },
     status: { type: 'string', enum: PUBLICATION_STATUS_IDS, description: 'posted with no published_date (and none recorded) uses today.' },
     published_date: { type: ['string', 'null'], format: 'date', description: 'When it actually went out on this platform. Not after today. null clears it.' },
+    published_time: { type: ['string', 'null'], pattern: '^([01]\\d|2[0-3]):[0-5]\\d$', description: 'The time of day it went out (24-hour, studio time), e.g. 18:30. Makes post ages exact to the hour. null clears it.' },
     url: { type: ['string', 'null'], maxLength: URL_MAX, description: 'Link to the post (https://...). null clears it.' },
+    distribution: { type: ['string', 'null'], enum: [...REEL_DISTRIBUTIONS.map((d) => d.id), null], description: 'ig-reel only: regular, trial-only (shown to non-followers only) or trial-shared (a trial reel later shared to everyone). null clears it.' },
   },
 }
 const PUBLICATION_OUTPUT = {
-  type: 'object', additionalProperties: false, required: ['platform', 'status', 'published_date', 'url', 'date_verified'],
+  type: 'object', additionalProperties: false, required: ['platform', 'status', 'published_date', 'published_time', 'url', 'date_verified'],
   properties: {
     platform: { type: 'string', enum: PLATFORM_IDS },
     status: { type: 'string', enum: PUBLICATION_STATUS_IDS },
     published_date: { type: ['string', 'null'], format: 'date', description: 'Only while status is posted.' },
+    published_time: { type: ['string', 'null'], description: 'The time of day it went out (studio time, HH:MM), when known.' },
     url: { type: ['string', 'null'] },
+    distribution: { type: ['string', 'null'], enum: [...REEL_DISTRIBUTIONS.map((d) => d.id), null], description: 'ig-reel only: how the reel was distributed.' },
     date_verified: { type: ['boolean', 'null'], description: 'false: carried over from the target post date when per-platform publishing was introduced, not confirmed yet. null when there is no date.' },
     analytics_snapshots: { type: 'integer', description: 'How many performance snapshots this platform has (in full ideas). See GET /api/v1/content-ideas/{id}/analytics.' },
   },
@@ -69,25 +74,28 @@ const metricSchema = (metric, nullable) => ({
 const METRICS_INPUT = { type: 'object', additionalProperties: false, description: 'Only the metrics you have. Leave a metric out (or null) when it is unknown: it is never treated as zero.', properties: Object.fromEntries(METRICS.map((metric) => [metric.api, metricSchema(metric, true)])) }
 const METRICS_OUTPUT = { type: 'object', additionalProperties: false, required: METRICS.map((metric) => metric.api), description: 'Every metric; null = not recorded.', properties: Object.fromEntries(METRICS.map((metric) => [metric.api, metricSchema(metric, true)])) }
 const CAPTURED_AT = { type: 'string', description: 'When the numbers were read (for a screenshot, when it was taken). Studio time as YYYY-MM-DDTHH:MM (see timezone), or a timestamp with Z or an offset (converted to studio time). Not before the published date, not in the future.', examples: ['2026-12-20T14:30', '2026-12-20T06:30:00Z'] }
+const SCOPE_INPUT = { type: ['string', 'null'], enum: [...SCOPES.map((scope) => scope.id), null], description: 'Instagram (ig-reel, ig-post) only: instagram if the numbers are Instagram\'s alone, facebook-instagram if they combine Facebook and Instagram. Refused for other platforms.' }
 const SOURCE = { type: 'string', enum: SOURCES.map((source) => source.id), description: 'Where the numbers came from: manual (typed in) or screenshot.' }
 const ANALYTICS_CONTROL = { mode: CONTROL_MODE(), preview_token: { type: 'string', description: 'From the preview. Required to commit.' }, user_approved: { type: 'boolean', const: true, description: 'Required to commit. Send it only after the person approved the preview.' } }
 function CONTROL_MODE() { return { type: 'string', enum: ['preview', 'commit'], default: 'preview', description: 'preview (default) changes nothing; commit applies a previewed, approved request.' } }
 const SNAPSHOT_OUTPUT = {
-  type: 'object', additionalProperties: false, required: ['id', 'platform', 'captured_at', 'post_age_days', 'post_age', 'source', 'metrics', 'calculated', 'notes', 'created_at', 'updated_at'],
+  type: 'object', additionalProperties: false, required: ['id', 'platform', 'captured_at', 'post_age_days', 'post_age_hours', 'post_age', 'source', 'scope', 'metrics', 'calculated', 'notes', 'created_at', 'updated_at'],
   properties: {
     id: { type: ['string', 'null'], description: 'null in a preview.' },
     platform: { type: 'string', enum: PLATFORM_IDS },
     captured_at: { type: 'string', description: 'Studio time, YYYY-MM-DDTHH:MM.' },
     post_age_days: { type: ['integer', 'null'], description: 'Days from the published date to the capture date (0 = the day it was published).' },
-    post_age: { type: 'string', description: 'The same, in words.' },
+    post_age_hours: { type: ['integer', 'null'], description: 'Whole hours from publication to capture, when the publication time is known (otherwise null).' },
+    post_age: { type: 'string', description: 'The post\'s age in words: hours in the first two days when the time is known, otherwise days.' },
     source: SOURCE,
+    scope: { type: ['string', 'null'], enum: [...SCOPES.map((scope) => scope.id), null], description: 'Instagram only: whether the numbers are Instagram\'s alone or Facebook and Instagram combined. Never compare snapshots with different scopes. null for other platforms, or not recorded.' },
     metrics: METRICS_OUTPUT,
     calculated: {
       type: 'object', additionalProperties: false, required: RATES.map((rate) => rate.id),
-      description: 'Worked out from this snapshot only. value_percent is null (with unavailable_reason) when a number is missing or the denominator is zero.',
+      description: 'Worked out from this snapshot only. value is null (with unavailable_reason) when a number is missing or the denominator is zero. unit says what value is: percent, or per_1000_views. value_percent repeats value for percentages (null otherwise).',
       properties: Object.fromEntries(RATES.map((rate) => [rate.id, {
-        type: 'object', additionalProperties: false, required: ['value_percent', 'formula', 'denominator'], description: `${rate.label}: ${rate.formula}.`,
-        properties: { value_percent: { type: ['number', 'null'] }, formula: { type: 'string' }, denominator: { type: 'string', description: 'The metric divided by.' }, unavailable_reason: { type: 'string' } },
+        type: 'object', additionalProperties: false, required: ['value', 'unit', 'value_percent', 'formula', 'denominator'], description: `${rate.label}: ${rate.formula}.`,
+        properties: { value: { type: ['number', 'null'] }, unit: { type: 'string', enum: ['percent', 'per_1000_views'] }, value_percent: { type: ['number', 'null'] }, formula: { type: 'string' }, denominator: { type: 'string', description: 'The metric divided by.' }, unavailable_reason: { type: 'string' } },
       }])),
     },
     notes: { type: ['string', 'null'] },
@@ -296,7 +304,7 @@ export function buildSpec() {
           parameters: [idempotencyHeader(true)],
           requestBody: { required: true, content: { 'application/json': { schema: {
             type: 'object', additionalProperties: false, required: ['platform', 'captured_at'],
-            properties: { platform: { type: 'string', enum: PLATFORM_IDS }, captured_at: CAPTURED_AT, source: { ...SOURCE, default: 'manual' }, metrics: METRICS_INPUT, notes: { type: ['string', 'null'], maxLength: NOTES_MAX, description: 'Qualitative notes about how it performed.' }, ...ANALYTICS_CONTROL },
+            properties: { platform: { type: 'string', enum: PLATFORM_IDS }, captured_at: CAPTURED_AT, source: { ...SOURCE, default: 'manual' }, scope: SCOPE_INPUT, metrics: METRICS_INPUT, notes: { type: ['string', 'null'], maxLength: NOTES_MAX, description: 'Qualitative notes about how it performed.' }, ...ANALYTICS_CONTROL },
           } } } },
           responses: {
             200: json({ oneOf: [ref('AnalyticsCreatePreview'), ref('AnalyticsCommit')] }, 'A preview, or a replayed commit (same Idempotency-Key).'),
@@ -332,7 +340,7 @@ export function buildSpec() {
                 type: 'array', minItems: 1, maxItems: BATCH_MAX,
                 items: {
                   type: 'object', additionalProperties: false, required: ['idea', 'platform', 'captured_at'],
-                  properties: { idea: { type: 'string', description: 'The idea\'s internal id or its reference (IDEA-012).' }, platform: { type: 'string', enum: PLATFORM_IDS }, captured_at: CAPTURED_AT, source: { ...SOURCE, default: 'manual' }, metrics: METRICS_INPUT, notes: { type: ['string', 'null'], maxLength: NOTES_MAX, description: 'Qualitative notes about how it performed.' } },
+                  properties: { idea: { type: 'string', description: 'The idea\'s internal id or its reference (IDEA-012).' }, platform: { type: 'string', enum: PLATFORM_IDS }, captured_at: CAPTURED_AT, source: { ...SOURCE, default: 'manual' }, scope: SCOPE_INPUT, metrics: METRICS_INPUT, notes: { type: ['string', 'null'], maxLength: NOTES_MAX, description: 'Qualitative notes about how it performed.' } },
                 },
               },
               exclude: { type: 'array', items: { type: 'string' }, description: 'When committing: change_id values from the preview to leave out.' },
@@ -357,7 +365,7 @@ export function buildSpec() {
           parameters: [idempotencyHeader(false)],
           requestBody: { required: true, content: { 'application/json': { schema: {
             type: 'object', additionalProperties: false,
-            properties: { captured_at: CAPTURED_AT, source: SOURCE, metrics: METRICS_INPUT, notes: { type: ['string', 'null'], maxLength: NOTES_MAX }, ...ANALYTICS_CONTROL },
+            properties: { captured_at: CAPTURED_AT, source: SOURCE, scope: SCOPE_INPUT, metrics: METRICS_INPUT, notes: { type: ['string', 'null'], maxLength: NOTES_MAX }, ...ANALYTICS_CONTROL },
           } } } },
           responses: { 200: json({ oneOf: [ref('AnalyticsUpdatePreview'), ref('AnalyticsCommit')] }), ...errors(400, 401, 403, 404, 409, 413, 429, 500, 503) },
         },
@@ -434,9 +442,9 @@ export function buildSpec() {
         },
         AnalyticsSnapshot: SNAPSHOT_OUTPUT,
         PlatformAnalytics: {
-          type: 'object', additionalProperties: false, required: ['platform', 'publication_status', 'published_date', 'eligible', 'snapshot_count', 'latest_snapshot_id', 'snapshots'],
+          type: 'object', additionalProperties: false, required: ['platform', 'publication_status', 'published_date', 'published_time', 'eligible', 'snapshot_count', 'latest_snapshot_id', 'snapshots'],
           properties: {
-            platform: { type: 'string', enum: PLATFORM_IDS }, publication_status: { type: 'string', enum: PUBLICATION_STATUS_IDS }, published_date: { type: ['string', 'null'], format: 'date' },
+            platform: { type: 'string', enum: PLATFORM_IDS }, publication_status: { type: 'string', enum: PUBLICATION_STATUS_IDS }, published_date: { type: ['string', 'null'], format: 'date' }, published_time: { type: ['string', 'null'], description: 'HH:MM, studio time, when known.' },
             eligible: { type: 'boolean', description: 'Whether a snapshot can be recorded now.' }, unavailable_reason: { type: 'string', description: 'Why not, when eligible is false.' },
             snapshot_count: { type: 'integer' }, latest_snapshot_id: { type: ['string', 'null'] }, snapshots: { type: 'array', items: ref('AnalyticsSnapshot'), description: 'Latest capture first.' },
           },

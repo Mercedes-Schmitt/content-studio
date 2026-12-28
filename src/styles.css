@@ -181,10 +181,15 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .pub-status-posted { background: #ddf3e8; color: #1d6143; }
 .pub-status-partially-posted { background: #fff1c7; color: #6e4800; }
 .pub-status-scheduled { background: #e3ecf8; color: #1f4b82; }
-.pub-row { display: grid; grid-template-columns: 150px 150px 170px minmax(0, 1fr); align-items: end; gap: 8px 12px; padding: 12px; border: 1px solid var(--border-light); border-radius: 12px; background: var(--cloud); }
+.pub-row { display: grid; grid-template-columns: 150px repeat(auto-fill, minmax(150px, 1fr)); align-items: end; gap: 8px 12px; padding: 12px; border: 1px solid var(--border-light); border-radius: 12px; background: var(--cloud); }
 .pub-name { display: flex; align-items: center; gap: 8px; align-self: center; font-weight: 600; font-size: 15px; }
 .pub-row label { min-width: 0; }
-.pub-row .pub-url { grid-column: 4; }
+/* The link gets its own line under the status, date, time and distribution boxes. */
+.pub-row .pub-url { grid-column: 2 / -1; }
+.pub-row .pub-distribution { grid-column: 2 / span 2; }
+.field-hint { color: var(--muted-light); font: 13px var(--font-sans); letter-spacing: 0; text-transform: none; }
+.hours-field { max-width: 320px; }
+.perf-scope { font-weight: 600; }
 .pub-row select, .pub-row input { width: 100%; min-height: 44px; }
 .pub-unverified { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; grid-column: 1 / -1; margin: 0; color: #6e4800; font-size: 13px; line-height: 1.4; }
 .pub-unverified .link-button { min-height: 36px; }
@@ -193,6 +198,7 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
   .pub-row { grid-template-columns: 1fr 1fr; }
   .pub-name { grid-column: 1 / -1; }
   .pub-row .pub-url { grid-column: 1 / -1; }
+  .pub-row .pub-distribution { grid-column: 1 / -1; }
 }
 @media (max-width: 400px) {
   .pub-row { grid-template-columns: 1fr; }
@@ -722,11 +728,13 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .shot-list { display: flex; flex-direction: column; gap: 8px; }
 .shot-progress { color: var(--muted-light); font-size: 13px; font-weight: 600; }
 .shot-list ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.shot-list li { display: flex; align-items: center; gap: 8px; }
-.shot-list li input[type="checkbox"] { flex: none; width: 22px; height: 22px; accent-color: var(--coral-deep); cursor: pointer; }
-.shot-list li.done input:not([type="checkbox"]) { color: var(--muted-light); text-decoration: line-through; }
+.shot-list li { display: flex; align-items: flex-start; gap: 8px; }
+.shot-list li input[type="checkbox"] { flex: none; width: 22px; height: 22px; margin-top: 11px; accent-color: var(--coral-deep); cursor: pointer; }
+.shot-list li.done textarea { color: var(--muted-light); text-decoration: line-through; }
+/* Shots wrap and grow to show all their text (GrowingText in controls.jsx). */
+.shot-list textarea { flex: 1; min-width: 0; min-height: 44px; overflow: hidden; resize: none; }
 .shot-list .icon-button { height: 44px; }
-.shot-add { display: flex; gap: 8px; }
+.shot-add { display: flex; align-items: flex-start; gap: 8px; }
 .shot-add .button { min-height: 44px; }
 
 /* ---- Series dropdown --------------------------------------------------------- */

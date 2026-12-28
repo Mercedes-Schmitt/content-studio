@@ -68,6 +68,36 @@ export function CopyButton({ text, what, label = 'Copy', className = 'copy-butto
   )
 }
 
+/**
+ * A one-line text box that wraps and grows to show all of a long entry, instead of hiding the end. Return doesn't add
+ * a new line (onEnter runs instead, if given), and pasted line breaks become spaces, so each entry stays one line.
+ */
+function GrowingText({ value, onChange, onEnter, ...rest }) {
+  const ref = useRef(null)
+  // Content height plus the borders (the box is border-box), so nothing is clipped.
+  const fit = () => { const box = ref.current; if (box) { box.style.height = 'auto'; box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px` } }
+  useEffect(fit, [value])
+  // Measure again whenever its width changes, including when a collapsed section opens and it first gets a width.
+  useEffect(() => {
+    const box = ref.current
+    if (!box || typeof ResizeObserver === 'undefined') return undefined
+    let width = box.clientWidth
+    const observer = new ResizeObserver(() => { if (box.clientWidth !== width) { width = box.clientWidth; fit() } })
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      onChange={(event) => onChange(event.target.value.replace(/[\r\n]+/g, ' '))}
+      onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); onEnter?.(event) } }}
+      {...rest}
+    />
+  )
+}
+
 /** The shot list: tick lines off as you film them, edit them in place, add more at the bottom. */
 export function ShotList({ shots, onChange }) {
   const [text, setText] = useState('')
@@ -91,17 +121,17 @@ export function ShotList({ shots, onChange }) {
           {shots.map((shot, index) => (
             <li key={shot.id} className={shot.done ? 'done' : ''}>
               <input type="checkbox" checked={shot.done} onChange={(event) => update(shot.id, { done: event.target.checked })} aria-label={`Filmed: ${shot.text || `shot ${index + 1}`}`} />
-              <input value={shot.text} onChange={(event) => update(shot.id, { text: event.target.value })} maxLength={300} aria-label={`Shot ${index + 1}`} />
+              <GrowingText value={shot.text} onChange={(value) => update(shot.id, { text: value })} maxLength={300} aria-label={`Shot ${index + 1}`} />
               <button type="button" className="icon-button" onClick={() => onChange(shots.filter((item) => item.id !== shot.id))} aria-label={`Remove shot ${index + 1}`}>×</button>
             </li>
           ))}
         </ul>
       )}
       <div className="shot-add">
-        <input
+        <GrowingText
           value={text}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => { if (event.key === 'Enter') add(event) }}
+          onChange={setText}
+          onEnter={add}
           placeholder="Add a shot, e.g. Wide of the torii gates at dawn"
           maxLength={300}
           aria-label="New shot"

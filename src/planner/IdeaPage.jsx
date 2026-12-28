@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { EFFORTS, FOOTAGE, LIMITS, PILLARS, writingLabel } from '../../shared/plannerFields.mjs'
-import { IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, applyPhase, confirmDate, ideaPublicationStatus, isUrl, publicationOf, publicationsOf, setPublication, syncPhase } from '../../shared/publishing.mjs'
+import { DISTRIBUTION_PLATFORM, IDEA_PUBLICATION_STATUSES, PUBLICATION_STATUSES, REEL_DISTRIBUTIONS, applyPhase, confirmDate, ideaPublicationStatus, isUrl, publicationOf, publicationsOf, setPublication, syncPhase } from '../../shared/publishing.mjs'
 import { EXTRA_DEFAULTS, destinationsOf, finishedIdea, hasUnsavedChanges, shotProgress } from '../../shared/ideaBank.mjs'
 import { setLeaveGuard } from '../leaveGuard.js'
 import { PHASES, PLATFORMS, PRIORITIES, TYPES, PlatformIcon, formatDate, labelOf, today } from './bits.jsx'
@@ -234,6 +234,11 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onSaveAnalytics, on
           <select value={draft.footage} onChange={set('footage')}><option value="">Not set</option>{FOOTAGE.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</select>
         </label>
         {showShots && <ShotList shots={draft.shots} onChange={(next) => change({ shots: next })} />}
+        <label className="hours-field">Production time (hours, optional)
+          <input type="number" inputMode="decimal" min="0" max="1000" step="0.25" value={draft.productionHours ?? ''} placeholder="e.g. 3.5"
+            onChange={(event) => { const raw = event.target.value; const hours = raw === '' ? undefined : Number(raw); change({ productionHours: Number.isFinite(hours) && hours >= 0 && hours <= 1000 ? hours : undefined }) }} />
+          <span className="field-hint">Filming, editing and writing together, to compare effort with results.</span>
+        </label>
         <label>Notes<textarea value={draft.notes} onChange={set('notes')} rows={3} maxLength={5000} /></label>
       </Section>
 
@@ -272,6 +277,19 @@ export function IdeaPage({ card, isNew, cards, rank, onSave, onSaveAnalytics, on
                   {item.status === 'posted' && (
                     <label>Published on
                       <input type="date" value={item.date} max={today()} onChange={(event) => changePublication(item.platform, { date: event.target.value })} aria-label={`${name} published date`} />
+                    </label>
+                  )}
+                  {item.status === 'posted' && item.date && (
+                    <label>Time (optional)
+                      <input type="time" value={item.time || ''} onChange={(event) => changePublication(item.platform, { time: event.target.value })} aria-label={`${name} published time`} />
+                    </label>
+                  )}
+                  {item.platform === DISTRIBUTION_PLATFORM && (
+                    <label className="pub-distribution">Reel distribution
+                      <select value={item.distribution || ''} onChange={(event) => changePublication(item.platform, { distribution: event.target.value })} aria-label={`${name} distribution`}>
+                        <option value="">Not set</option>
+                        {REEL_DISTRIBUTIONS.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
+                      </select>
                     </label>
                   )}
                   <label className="pub-url">Link to the post (optional)

@@ -654,7 +654,7 @@ test('posted: an idea moves from scheduled to posted with preview and approval, 
   conforms('/api/v1/content-ideas/{id}', 'patch', 200, posted.preview.body)
   // Posted marks its platform posted today (the test clock's date), shown in the preview like any other change.
   assert.deepEqual(posted.preview.body.changes.map((c) => c.change_id), ['publications.tiktok', 'phase'])
-  assert.deepEqual(posted.preview.body.changes[0].proposed, { platform: 'tiktok', status: 'posted', published_date: '2026-12-20', url: null, date_verified: true })
+  assert.deepEqual(posted.preview.body.changes[0].proposed, { platform: 'tiktok', status: 'posted', published_date: '2026-12-20', published_time: null, url: null, date_verified: true })
   assert.deepEqual(posted.preview.body.changes[1], { change_id: 'phase', field: 'phase', action: 'replace', current: 'scheduled', proposed: 'posted' })
   assert.equal(posted.commit.status, 200)
   const idea = (await call(`/api/v1/content-ideas/${ref}`)).body
@@ -721,7 +721,7 @@ test('per-platform publishing: preview and approval, one platform at a time, ver
   conforms('/api/v1/content-ideas/{id}', 'get', 200, idea)
   assert.equal(idea.publishing.publication_status, 'partially-posted')
   assert.equal(idea.publishing.phase, 'production')
-  assert.deepEqual(idea.publishing.publications[0], { platform: 'tiktok', status: 'posted', published_date: '2026-12-20', url: 'https://www.tiktok.com/@me/video/1', date_verified: true, analytics_snapshots: 0 })
+  assert.deepEqual(idea.publishing.publications[0], { platform: 'tiktok', status: 'posted', published_date: '2026-12-20', published_time: null, url: 'https://www.tiktok.com/@me/video/1', date_verified: true, analytics_snapshots: 0 })
 
   // A stale update is refused; a commit without approval changes nothing.
   const stale = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: 1, publications: [{ platform: 'blog', status: 'posted' }], mode: 'preview' } })
@@ -757,7 +757,7 @@ test('migration: posted ideas saved before per-platform publishing keep everythi
   const { approve, call, site } = await setup({ before })
   const get = async (ref) => (await call(`/api/v1/content-ideas/${ref}`)).body
   const single = await get('IDEA-001')
-  assert.deepEqual(single.publishing.publications, [{ platform: 'ig-reel', status: 'posted', published_date: '2026-11-30', url: null, date_verified: false, analytics_snapshots: 0 }])
+  assert.deepEqual(single.publishing.publications, [{ platform: 'ig-reel', status: 'posted', published_date: '2026-11-30', published_time: null, url: null, distribution: null, date_verified: false, analytics_snapshots: 0 }])
   // Posted on all its platforms: out of the backlog ranking, so no rank #.
   assert.deepEqual([single.creative.caption, single.rank, single.publishing.platforms, single.publishing.target_post_date], ['Keep', null, ['ig-reel'], '2026-11-30'])
   const multi = await get('IDEA-002')
@@ -787,7 +787,7 @@ test('older clients: an integration sending only "phase": "posted" still works a
   const posted = await approve(`/api/v1/content-ideas/${ref}`, 'PATCH', { expected_version: 1, phase: 'posted' })
   assert.equal(posted.commit.status, 200)
   const idea = (await call(`/api/v1/content-ideas/${ref}`)).body
-  assert.deepEqual(idea.publishing.publications, [{ platform: 'tiktok', status: 'posted', published_date: '2026-12-20', url: null, date_verified: true, analytics_snapshots: 0 }])
+  assert.deepEqual(idea.publishing.publications, [{ platform: 'tiktok', status: 'posted', published_date: '2026-12-20', published_time: null, url: null, date_verified: true, analytics_snapshots: 0 }])
   assert.equal((await call('/api/v1/content-ideas?scheduled=true')).body.items.length, 1)
 })
 
@@ -1069,4 +1069,47 @@ test('backlog ranking: move one or several ideas with a preview of the whole new
 
   // A read-only credential can't rerank.
   assert.equal((await call(url, { method: 'POST', body: { moves: [{ idea: D, position: 1 }] }, token: tokens.read })).status, 403)
+})
+
+test('per-post additions through the API: publication time, Reel distribution, production hours, scope, new metrics and rates', async () => {
+  const { approve, call } = await setup()
+  const created = await approve('/api/v1/content-ideas', 'POST', {
+    title: 'Trial reel test', platforms: ['ig-reel', 'tiktok'], production_hours: 3.5,
+    publications: [{ platform: 'ig-reel', status: 'posted', published_date: '2026-12-15', published_time: '18:30', distribution: 'trial-shared' }],
+  })
+  assert.equal(created.commit.status, 201)
+  const ref = created.commit.body.created[0].ref
+  let idea = (await call(`/api/v1/content-ideas/${ref}`)).body
+  conforms('/api/v1/content-ideas/{id}', 'get', 200, idea)
+  assert.equal(idea.production.production_hours, 3.5)
+  const reelPub = idea.publishing.publications.find((p) => p.platform === 'ig-reel')
+  const tiktokPub = idea.publishing.publications.find((p) => p.platform === 'tiktok')
+  assert.deepEqual([reelPub.published_time, reelPub.distribution, 'distribution' in tiktokPub], ['18:30', 'trial-shared', false])
+
+  // Checks: a bad time, distribution on the wrong platform, production hours out of range.
+  const bad = await call(`/api/v1/content-ideas/${ref}`, { method: 'PATCH', body: { expected_version: idea.version, production_hours: -1, publications: [{ platform: 'ig-reel', published_time: '7pm' }, { platform: 'tiktok', distribution: 'regular' }] } })
+  assert.equal(bad.status, 400)
+  assert.deepEqual(bad.body.error.details.map((d) => [d.field, d.code]).sort(), [['production_hours', 'invalid_value'], ['publications[0].published_time', 'invalid_time'], ['publications[1].distribution', 'not_applicable']])
+
+  // A snapshot from before the publication time is refused; one after it gets an hour-level age.
+  const base = `/api/v1/content-ideas/${ref}/analytics`
+  const early = await call(base, { method: 'POST', body: { platform: 'ig-reel', captured_at: '2026-12-15T17:00', metrics: { views: 10 } } })
+  assert.equal(early.body.error.details[0].code, 'before_publication')
+  const wrongScope = await call(base, { method: 'POST', body: { platform: 'tiktok', captured_at: '2026-12-16T10:00', scope: 'instagram', metrics: { views: 10 } } })
+  assert.equal(wrongScope.status, 409) // TikTok isn't posted here: not allowed at all
+  const metrics = { views: 20000, accounts_reached: 12000, likes: 900, comments: 60, shares: 140, saves: 400, retention_3s_percent: 61.5, completion_rate_percent: 18, link_clicks: 37 }
+  const first = await approve(base, 'POST', { platform: 'ig-reel', captured_at: '2026-12-16T09:30', scope: 'facebook-instagram', metrics })
+  assert.equal(first.commit.status, 201)
+  conforms('/api/v1/content-ideas/{id}/analytics', 'post', 201, first.commit.body)
+  const snapshot = first.commit.body.snapshot
+  assert.deepEqual([snapshot.post_age_hours, snapshot.post_age, snapshot.scope], [15, '15 hours after posting', 'facebook-instagram'])
+  assert.deepEqual([snapshot.metrics.retention_3s_percent, snapshot.metrics.completion_rate_percent, snapshot.metrics.link_clicks, snapshot.metrics.skip_rate_percent], [61.5, 18, 37, null])
+  assert.deepEqual(snapshot.calculated.engagement_rate_by_reach, { value: 12.5, unit: 'percent', value_percent: 12.5, formula: '(likes + comments + shares + saves) ÷ accounts reached', denominator: 'accounts_reached' })
+  assert.deepEqual([snapshot.calculated.utility_actions_per_1000.value, snapshot.calculated.utility_actions_per_1000.unit, snapshot.calculated.utility_actions_per_1000.value_percent], [27, 'per_1000_views', null])
+
+  // Correcting the scope is a change of its own; the platform analytics show the publication time.
+  const fix = await approve(`${base}/${snapshot.id}`, 'PATCH', { scope: 'instagram' })
+  assert.deepEqual(fix.preview.body.changes.map((c) => [c.field, c.current, c.proposed]), [['scope', 'facebook-instagram', 'instagram']])
+  const list = (await call(`${base}?platform=ig-reel`)).body.platforms[0]
+  assert.deepEqual([list.published_time, list.snapshots[0].scope], ['18:30', 'instagram'])
 })
