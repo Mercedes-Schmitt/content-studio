@@ -108,7 +108,7 @@ test('audience and content cards differ by platform and are checked', async () =
   // Instagram doesn't give watch time or returning viewers.
   const { inputMetricsFor } = await import('./accountAnalytics.mjs')
   assert.ok(!inputMetricsFor('instagram').some((m) => ['watchTime', 'returningViewers'].includes(m.key)))
-  assert.ok(inputMetricsFor('youtube').some((m) => m.key === 'watchTime'))
+  assert.deepEqual(inputMetricsFor('youtube').map((m) => m.label), ['Views', 'Likes', 'Shares']) // YouTube's view: only what YouTube gives
   const card = (platform, key) => breakdownsFor(platform).find((c) => c.key === key)
   // Shares: known options only, percentages, never more than 100% together; blanks are left out.
   assert.deepEqual(checkBreakdown(card('instagram', 'gender'), { women: 61.5, men: 37, other: '' }).value, { women: 61.5, men: 37 })
@@ -188,4 +188,17 @@ test('TikTok snapshot view: Overview, Viewers and Followers, with its own number
   assert.match(checkBreakdown(clock, { peaks: [{ from: '20:00', to: '21:00' }, { from: '20:30', to: '22:00' }] }).error, /overlap/)
   assert.equal(checkBreakdown(clock, { peaks: [], levels: Array.from({ length: 24 }, (_, h) => (h === 21 ? 100 : 40)) }).value.levels[21], 100)
   assert.match(checkBreakdown(clock, { peaks: [], levels: [1, 2] }).error, /24 hourly bars/)
+})
+
+test('YouTube snapshot view: views, likes and shares; audience by age, gender and country', async () => {
+  const { inputBreakdownsFor, inputMetricsFor, checkBreakdown, cleanAccountSnapshots: clean } = await import('./accountAnalytics.mjs')
+  assert.deepEqual(inputMetricsFor('youtube').map((m) => m.key), ['views', 'likes', 'shares'])
+  const cards = inputBreakdownsFor('youtube')
+  assert.deepEqual(cards.map((c) => c.label), ['Geography (countries)', 'Age ranges', 'Gender'])
+  const age = cards.find((c) => c.key === 'ageRanges')
+  assert.deepEqual(age.options.map((o) => o.id), ['18-24', '25-34', '35-44'])
+  assert.match(checkBreakdown(age, { '45-54': 10 }).error, /unknown option/)
+  assert.match(checkBreakdown(cards.find((c) => c.key === 'topCountries'), [{ name: 'Atlantis', percent: 5 }]).error, /isn’t a country/)
+  // Subscribers saved before stay.
+  assert.deepEqual(clean([{ id: 's', capturedAt: '2026-12-20T09:00', metrics: { followers: 900, views: 50 } }], 'youtube')[0].metrics, { followers: 900, views: 50 })
 })

@@ -3277,7 +3277,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Total followers (total as of captured_at). Platforms: instagram, tiktok, youtube."
+                        "description": "Total followers (total as of captured_at). Platforms: instagram, tiktok."
                       },
                       "net_followers": {
                         "type": [
@@ -3292,7 +3292,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Followers gained. Platforms: instagram, youtube."
+                        "description": "Followers gained. Platforms: instagram."
                       },
                       "followers_lost": {
                         "type": [
@@ -3300,7 +3300,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Followers lost. Platforms: instagram, youtube."
+                        "description": "Followers lost. Platforms: instagram."
                       },
                       "views": {
                         "type": [
@@ -3316,7 +3316,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Accounts reached. Platforms: instagram, tiktok, youtube."
+                        "description": "Accounts reached. Platforms: instagram, tiktok."
                       },
                       "new_viewers": {
                         "type": [
@@ -3348,7 +3348,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Comments. Platforms: tiktok, youtube."
+                        "description": "Comments. Platforms: tiktok."
                       },
                       "shares": {
                         "type": [
@@ -3396,7 +3396,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Watch time, in seconds. Platforms: youtube."
+                        "description": "Watch time, in seconds. Platforms: ."
                       },
                       "returning_viewers": {
                         "type": [
@@ -3404,7 +3404,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Returning viewers. Platforms: youtube."
+                        "description": "Returning viewers. Platforms: ."
                       },
                       "external_link_clicks": {
                         "type": [
@@ -3412,7 +3412,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "External link clicks. Platforms: instagram (if shown), youtube (if shown)."
+                        "description": "External link clicks. Platforms: instagram (if shown)."
                       }
                     }
                   },
@@ -3427,7 +3427,7 @@
                           "null"
                         ],
                         "additionalProperties": false,
-                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram, youtube.",
+                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram.",
                         "properties": {
                           "utc_offset": {
                             "type": [
@@ -3678,7 +3678,7 @@
                           "null"
                         ],
                         "maxItems": 10,
-                        "description": "Top cities, most first. Platforms: instagram, youtube (if shown).",
+                        "description": "Top cities, most first. Platforms: instagram.",
                         "items": {
                           "type": "object",
                           "additionalProperties": false,
@@ -3708,7 +3708,7 @@
                           "null"
                         ],
                         "maxItems": 10,
-                        "description": "Top languages, most first. Platforms: youtube (if shown).",
+                        "description": "Top languages, most first. Platforms: .",
                         "items": {
                           "type": "object",
                           "additionalProperties": false,
@@ -3837,7 +3837,7 @@
                           "object",
                           "null"
                         ],
-                        "description": "Views by content type. Instagram: view counts per content type split into followers and non_followers, e.g. { \"reels\": { \"followers\": 1200, \"non_followers\": 8400 } }. YouTube: percent of views per content type. Platforms: instagram, youtube (if shown).",
+                        "description": "Views by content type. Instagram: view counts per content type split into followers and non_followers, e.g. { \"reels\": { \"followers\": 1200, \"non_followers\": 8400 } }. YouTube: percent of views per content type. Platforms: instagram.",
                         "additionalProperties": false,
                         "properties": {
                           "reels": {
@@ -4973,7 +4973,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Total followers (total as of captured_at). Platforms: instagram, tiktok, youtube."
+                        "description": "Total followers (total as of captured_at). Platforms: instagram, tiktok."
                       },
                       "net_followers": {
                         "type": [
@@ -4988,7 +4988,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Followers gained. Platforms: instagram, youtube."
+                        "description": "Followers gained. Platforms: instagram."
                       },
                       "followers_lost": {
                         "type": [
@@ -4996,7 +4996,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Followers lost. Platforms: instagram, youtube."
+                        "description": "Followers lost. Platforms: instagram."
                       },
                       "views": {
                         "type": [
@@ -5012,7 +5012,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Accounts reached. Platforms: instagram, tiktok, youtube."
+                        "description": "Accounts reached. Platforms: instagram, tiktok."
                       },
                       "new_viewers": {
                         "type": [
@@ -5044,7 +5044,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Comments. Platforms: tiktok, youtube."
+                        "description": "Comments. Platforms: tiktok."
                       },
                       "shares": {
                         "type": [
@@ -5092,7 +5092,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Watch time, in seconds. Platforms: youtube."
+                        "description": "Watch time, in seconds. Platforms: ."
                       },
                       "returning_viewers": {
                         "type": [
@@ -5100,7 +5100,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "Returning viewers. Platforms: youtube."
+                        "description": "Returning viewers. Platforms: ."
                       },
                       "external_link_clicks": {
                         "type": [
@@ -5108,7 +5108,7 @@
                           "null"
                         ],
                         "minimum": 0,
-                        "description": "External link clicks. Platforms: instagram (if shown), youtube (if shown)."
+                        "description": "External link clicks. Platforms: instagram (if shown)."
                       }
                     }
                   },
@@ -5123,7 +5123,7 @@
                           "null"
                         ],
                         "additionalProperties": false,
-                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram, youtube.",
+                        "description": "When followers are most active, as Instagram shows it: the time zone the app lists, the most active day and time ranges, and optionally each day's histogram. Platforms: instagram.",
                         "properties": {
                           "utc_offset": {
                             "type": [
@@ -5374,7 +5374,7 @@
                           "null"
                         ],
                         "maxItems": 10,
-                        "description": "Top cities, most first. Platforms: instagram, youtube (if shown).",
+                        "description": "Top cities, most first. Platforms: instagram.",
                         "items": {
                           "type": "object",
                           "additionalProperties": false,
@@ -5404,7 +5404,7 @@
                           "null"
                         ],
                         "maxItems": 10,
-                        "description": "Top languages, most first. Platforms: youtube (if shown).",
+                        "description": "Top languages, most first. Platforms: .",
                         "items": {
                           "type": "object",
                           "additionalProperties": false,
@@ -5533,7 +5533,7 @@
                           "object",
                           "null"
                         ],
-                        "description": "Views by content type. Instagram: view counts per content type split into followers and non_followers, e.g. { \"reels\": { \"followers\": 1200, \"non_followers\": 8400 } }. YouTube: percent of views per content type. Platforms: instagram, youtube (if shown).",
+                        "description": "Views by content type. Instagram: view counts per content type split into followers and non_followers, e.g. { \"reels\": { \"followers\": 1200, \"non_followers\": 8400 } }. YouTube: percent of views per content type. Platforms: instagram.",
                         "additionalProperties": false,
                         "properties": {
                           "reels": {

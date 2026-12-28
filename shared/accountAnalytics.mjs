@@ -30,25 +30,25 @@ const TT_OVERVIEW = { tiktok: 'overview' }
 const TT_VIEWERS = { tiktok: 'viewers' }
 const TT_FOLLOWERS = { tiktok: 'followers' }
 export const ACCOUNT_METRICS = [
-  { key: 'followers', api: 'followers', label: 'Total followers', labels: { youtube: 'Total subscribers' }, unit: 'count', pointInTime: true, section: TT_FOLLOWERS, platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
+  { key: 'followers', api: 'followers', label: 'Total followers', labels: { youtube: 'Total subscribers' }, unit: 'count', pointInTime: true, section: TT_FOLLOWERS, platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'legacy' } },
   { key: 'netFollowers', api: 'net_followers', label: 'Net followers', unit: 'signed', section: TT_FOLLOWERS, platforms: { tiktok: 'yes' } },
-  { key: 'followersGained', api: 'followers_gained', label: 'Followers gained', labels: { youtube: 'Subscribers gained' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
-  { key: 'followersLost', api: 'followers_lost', label: 'Followers lost', labels: { youtube: 'Subscribers lost' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
+  { key: 'followersGained', api: 'followers_gained', label: 'Followers gained', labels: { youtube: 'Subscribers gained' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'legacy' } },
+  { key: 'followersLost', api: 'followers_lost', label: 'Followers lost', labels: { youtube: 'Subscribers lost' }, unit: 'count', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'legacy' } },
   { key: 'views', api: 'views', label: 'Views', labels: { tiktok: 'Post views' }, unit: 'count', section: TT_OVERVIEW, platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'reach', api: 'accounts_reached', label: 'Accounts reached', labels: { tiktok: 'Total viewers', youtube: 'Unique viewers' }, unit: 'count', section: TT_VIEWERS, platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'yes' } },
+  { key: 'reach', api: 'accounts_reached', label: 'Accounts reached', labels: { tiktok: 'Total viewers', youtube: 'Unique viewers' }, unit: 'count', section: TT_VIEWERS, platforms: { instagram: 'yes', tiktok: 'yes', youtube: 'legacy' } },
   { key: 'newViewers', api: 'new_viewers', label: 'New viewers', unit: 'count', section: TT_VIEWERS, platforms: { tiktok: 'yes' } },
   { key: 'profileVisits', api: 'profile_visits', label: 'Profile visits', labels: { tiktok: 'Profile views' }, unit: 'count', section: TT_OVERVIEW, platforms: { instagram: 'yes', tiktok: 'yes' } },
   // Instagram: likes, comments, shares, saves, reposts and replies are recorded per content type (interactionsByContentType).
   { key: 'likes', api: 'likes', label: 'Likes', unit: 'count', section: TT_OVERVIEW, platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
-  { key: 'comments', api: 'comments', label: 'Comments', unit: 'count', section: TT_OVERVIEW, platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
+  { key: 'comments', api: 'comments', label: 'Comments', unit: 'count', section: TT_OVERVIEW, platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'legacy' } },
   { key: 'shares', api: 'shares', label: 'Shares', unit: 'count', section: TT_OVERVIEW, platforms: { instagram: 'legacy', tiktok: 'yes', youtube: 'yes' } },
   { key: 'rewards', api: 'estimated_rewards_usd', label: 'Est. rewards (USD)', unit: 'usd', section: TT_OVERVIEW, platforms: { tiktok: 'yes' } },
   { key: 'saves', api: 'saves', label: 'Saves', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'legacy' } },
   { key: 'reposts', api: 'reposts', label: 'Reposts', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'legacy' } },
   { key: 'replies', api: 'replies', label: 'Replies', labels: { instagram: 'Replies (stories)' }, unit: 'count', platforms: { instagram: 'legacy' } },
-  { key: 'watchTime', api: 'watch_time_seconds', label: 'Watch time', unit: 'seconds', max: 100_000_000_000, platforms: { instagram: 'legacy', tiktok: 'legacy', youtube: 'yes' } },
-  { key: 'returningViewers', api: 'returning_viewers', label: 'Returning viewers', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'legacy', youtube: 'yes' } },
-  { key: 'linkClicks', api: 'external_link_clicks', label: 'External link clicks', unit: 'count', platforms: { instagram: 'maybe', tiktok: 'legacy', youtube: 'maybe' } },
+  { key: 'watchTime', api: 'watch_time_seconds', label: 'Watch time', unit: 'seconds', max: 100_000_000_000, platforms: { instagram: 'legacy', tiktok: 'legacy', youtube: 'legacy' } },
+  { key: 'returningViewers', api: 'returning_viewers', label: 'Returning viewers', unit: 'count', platforms: { instagram: 'legacy', tiktok: 'legacy', youtube: 'legacy' } },
+  { key: 'linkClicks', api: 'external_link_clicks', label: 'External link clicks', unit: 'count', platforms: { instagram: 'maybe', tiktok: 'legacy', youtube: 'legacy' } },
 ]
 // Platforms whose snapshot view is split the way their app is (the rest show numbers, then cards).
 export const PLATFORM_SECTIONS = {
@@ -133,6 +133,7 @@ export const VIEWER_TYPES = [{ id: 'followers', label: 'Followers' }, { id: 'non
 export const columnsFor = (card, row) => card.columns.filter((column) => !column.onlyFor || column.onlyFor.includes(row))
 export const RANKED_NAME_MAX = 60
 const GENDERS = [{ id: 'women', label: 'Women' }, { id: 'men', label: 'Men' }, { id: 'other', label: 'Other / not specified' }]
+const YOUTUBE_AGES = [{ id: '18-24', label: '18–24' }, { id: '25-34', label: '25–34' }, { id: '35-44', label: '35–44' }]
 const TIKTOK_AGES = [{ id: '18-24', label: '18–24' }, { id: '25-34', label: '25–34' }, { id: '35-44', label: '35–44' }, { id: '45-54', label: '45–54' }, { id: '55+', label: '55+' }]
 // "clock" cards (TikTok's most active times): peak ranges at 15-minute steps over the whole week, and optionally 24
 // hourly bars (% of the tallest): { utcOffset: '+08:00', peaks: [{ from: '15:15', to: '16:00' }], levels: [24 numbers] }.
@@ -144,20 +145,20 @@ export function quarterLabel(time) {
   return `${hour % 12 === 0 ? 12 : hour % 12}:${String(m).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`
 }
 export const BREAKDOWNS = [
-  { key: 'activeTimes', api: 'active_times', label: 'When followers are most active', labels: { youtube: 'When your viewers are on YouTube' }, kind: 'times', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
-  { key: 'topCountries', api: 'top_countries', label: 'Top countries', kind: 'ranked', places: 'countries', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
-  { key: 'topCities', api: 'top_cities', label: 'Top cities', kind: 'ranked', places: 'cities', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'maybe' } },
-  { key: 'topLanguages', api: 'top_languages', label: 'Top languages', kind: 'ranked', platforms: { tiktok: 'legacy', youtube: 'maybe' } },
+  { key: 'activeTimes', api: 'active_times', label: 'When followers are most active', labels: { youtube: 'When your viewers are on YouTube' }, kind: 'times', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'legacy' } },
+  { key: 'topCountries', api: 'top_countries', label: 'Top countries', labels: { youtube: 'Geography (countries)' }, kind: 'ranked', places: 'countries', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
+  { key: 'topCities', api: 'top_cities', label: 'Top cities', kind: 'ranked', places: 'cities', platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'legacy' } },
+  { key: 'topLanguages', api: 'top_languages', label: 'Top languages', kind: 'ranked', platforms: { tiktok: 'legacy', youtube: 'legacy' } },
   { key: 'ageRanges', api: 'age_ranges', label: 'Age ranges', kind: 'shares', options: [
     { id: '13-17', label: '13–17' }, { id: '18-24', label: '18–24' }, { id: '25-34', label: '25–34' }, { id: '35-44', label: '35–44' },
     { id: '45-54', label: '45–54' }, { id: '55-64', label: '55–64' }, { id: '65+', label: '65+' },
-  ], platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
+  ], optionsByPlatform: { youtube: YOUTUBE_AGES }, platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
   { key: 'gender', api: 'gender', label: 'Gender', kind: 'shares', options: GENDERS, platforms: { instagram: 'yes', tiktok: 'legacy', youtube: 'yes' } },
   { key: 'viewsByContentType', api: 'views_by_content_type', label: 'Views by content type', kind: 'shares', options: [
     { id: 'reels', label: 'Reels' }, { id: 'stories', label: 'Stories' }, { id: 'posts', label: 'Posts' }, { id: 'videos', label: 'Videos' }, { id: 'live', label: 'Live' },
   ], optionsByPlatform: { youtube: [{ id: 'videos', label: 'Videos' }, { id: 'shorts', label: 'Shorts' }, { id: 'live', label: 'Live' }, { id: 'posts', label: 'Posts' }] },
   // Instagram gives views per content type as counts, split into followers and non-followers.
-  byPlatform: { instagram: { kind: 'matrix', columns: VIEWER_TYPES } }, platforms: { instagram: 'yes', youtube: 'maybe' } },
+  byPlatform: { instagram: { kind: 'matrix', columns: VIEWER_TYPES } }, platforms: { instagram: 'yes', youtube: 'legacy' } },
   // Counts of each interaction for each content type: { reels: { likes: 1200, comments: 40 }, stories: { replies: 9 } }.
   { key: 'interactionsByContentType', api: 'interactions_by_content_type', label: 'Interactions by content type', kind: 'matrix', options: [
     { id: 'reels', label: 'Reels' }, { id: 'stories', label: 'Stories' }, { id: 'posts', label: 'Posts' }, { id: 'videos', label: 'Videos' }, { id: 'live', label: 'Live' },

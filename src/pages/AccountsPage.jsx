@@ -303,11 +303,14 @@ function AccountSnapshots({ account, onSave }) {
       </div>
       {list.length > 0 && (
         <div className="account-latest">
-          <div>
-            <span className="account-latest-label">{metrics[0].label}</span>
-            <strong>{latestFollowers ? formatAccountMetric(metrics[0], latestFollowers.metrics.followers) : '—'}</strong>
-            {latestFollowers && <span className="muted">as of {when(latestFollowers.capturedAt)}</span>}
-          </div>
+          {/* The follower total, where the platform gives one (YouTube's view doesn't). */}
+          {(metrics[0].availability !== 'legacy' || latestFollowers) && (
+            <div>
+              <span className="account-latest-label">{metrics[0].label}</span>
+              <strong>{latestFollowers ? formatAccountMetric(metrics[0], latestFollowers.metrics.followers) : '—'}</strong>
+              {latestFollowers && <span className="muted">as of {when(latestFollowers.capturedAt)}</span>}
+            </div>
+          )}
           <div>
             <span className="account-latest-label">Last captured</span>
             <strong>{when(list[0].capturedAt)}</strong>
@@ -465,7 +468,7 @@ function SnapshotDialog({ account, snapshot, onClose, onSave }) {
             </>
           ) : period !== 'none' && periodStart && <p className="field-hint snapshot-period-hint">{periodLabel(periodStart, periodEnd)}</p>}
         </div>
-        <p className="field-hint">The follower total is as of the capture time; every other number is for the reporting period. Leave a box blank if the app doesn’t show it: blank stays unknown, never zero.</p>
+        <p className="field-hint">{metrics.some((metric) => metric.pointInTime) ? 'The follower total is as of the capture time; every other number is for the reporting period.' : 'The numbers are for the reporting period.'} Leave a box blank if the app doesn’t show it: blank stays unknown, never zero.</p>
         {sections ? sections.map((section) => {
           const sectionMetrics = metrics.filter((metric) => sectionOf(metric, account.platform) === section.id)
           const sectionCards = cards.filter((card) => sectionOf(card, account.platform) === section.id)
