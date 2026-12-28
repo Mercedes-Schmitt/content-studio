@@ -40,6 +40,13 @@ export function SeoPage() {
       <h1>SEO</h1>
       <p className="lede">The fixes from your SEO reports, plus anything you add yourself. {seoAsOf ? `Latest report: ${formatDate(seoAsOf, true)}.` : 'New reports from the Content Studio › SEO folder show up here on their own.'}</p>
 
+      <a className="tool-banner" href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer">
+        <span className="tool-banner-text">
+          <strong>Google Search Console<span aria-hidden="true" className="tool-arrow"> ↗</span><span className="sr-only"> (opens in a new tab)</span></strong>
+          <span>Which searches show your pages, how many people click through, and whether Google has indexed each page. Also where you submit your sitemap.</span>
+        </span>
+      </a>
+
       <form className="seo-add" onSubmit={add}>
         <label htmlFor="seo-title">Add an SEO to-do</label>
         <div className="seo-add-row">

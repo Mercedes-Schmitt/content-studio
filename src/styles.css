@@ -496,6 +496,11 @@ h1 { margin: 0; font-size: clamp(36px, 5vw, 56px); line-height: 1.05; letter-spa
 .tool-card strong { font-size: 22px; letter-spacing: -0.01em; }
 .tool-arrow { color: var(--coral-deep); }
 .tool-blurb { color: var(--muted-light); font-size: 16px; line-height: 1.5; }
+.tool-banner { display: flex; align-items: center; gap: 16px; max-width: 860px; box-sizing: border-box; margin: 24px 0 32px; padding: 16px 20px; border: 1px solid var(--border-light); border-left: 4px solid var(--coral); border-radius: var(--radius-card); background: var(--white); color: var(--charcoal); text-decoration: none; }
+.tool-banner:hover { border-color: var(--coral); }
+.tool-banner-text { display: flex; flex-direction: column; gap: 4px; }
+.tool-banner strong { font-size: 18px; }
+.tool-banner-text > span { color: var(--muted-light); font-size: 15px; line-height: 1.5; }
 .tool-use { margin-top: auto; padding-top: 6px; font-size: 15px; font-weight: 600; }
 
 /* Recently done table */

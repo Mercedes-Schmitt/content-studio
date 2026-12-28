@@ -8,12 +8,6 @@ const TOOLS = [
     blurb: 'Privacy-friendly web analytics for actuallyonmymind.com and mercedesschmitt.com. See visitors, page views, top stories, where readers come from, and link clicks. No cookies, so no banner needed.',
     use: 'Check which stories get read and what Reddit or TikTok send your way.',
   },
-  {
-    name: 'Google Search Console',
-    href: 'https://search.google.com/search-console',
-    blurb: 'Google’s own view of your websites: which searches show your pages, how many people click through, and whether Google has indexed each page. This is also where you submit your sitemap.',
-    use: 'Check indexing and the searches that find your stories.',
-  },
 ]
 
 export function AnalyticsPage({ route = '' }) {
