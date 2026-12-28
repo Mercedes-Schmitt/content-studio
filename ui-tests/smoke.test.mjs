@@ -1,6 +1,6 @@
 // UI smoke tests: the real app in Chrome (headless), on a phone, a narrow phone and a laptop, against the local mock
 // studio (ui-tests/mockStudio.mjs). Checks the dashboard renders and its controls work, and that the Idea Bank,
-// Calendar and Board still do. Needs Google Chrome: set CHROME_PATH if it isn't in a usual place.
+// Calendar still does. Needs Google Chrome: set CHROME_PATH if it isn't in a usual place.
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -147,7 +147,7 @@ test('the dashboard shows changes made elsewhere when you come back to it', asyn
   await page.close()
 })
 
-test('Idea Bank, Calendar and Board still work', async () => {
+test('Idea Bank and Calendar still work, and there is no Board view', async () => {
   const { page, errors } = await open(LAPTOP, '#planner')
   await page.waitForSelector('.backlog .idea-card')
   // Every content idea (posted too), once each; an earlier test may have added one.
@@ -155,9 +155,11 @@ test('Idea Bank, Calendar and Board still work', async () => {
   assert.ok(titles.length >= 6 && titles.includes('Capsule hotel tour') && new Set(titles).size === titles.length)
   await page.evaluate(() => [...document.querySelectorAll('.view-switch button')].find((button) => button.textContent === 'Calendar').click())
   await page.waitForSelector('.calendar-grid')
-  await page.evaluate(() => [...document.querySelectorAll('.view-switch button')].find((button) => button.textContent === 'Board').click())
-  await page.waitForSelector('.swim-board')
-  assert.ok((await texts(page, '.swim-col')).some((text) => text.startsWith('Posted')))
+  assert.deepEqual(await texts(page, '.view-switch button'), ['Idea bank', 'Calendar'])
+  // Someone who last used the Board lands on the Idea bank.
+  await page.evaluate(() => localStorage.setItem('studio-planner-view', 'board'))
+  await page.reload({ waitUntil: 'networkidle0' })
+  await page.waitForSelector('.backlog .idea-card')
   await page.goto(`${studio.url}/#planner/calendar`, { waitUntil: 'networkidle0' })
   await page.waitForSelector('.calendar-grid')
   assert.deepEqual(errors, [])

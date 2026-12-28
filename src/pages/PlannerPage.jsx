@@ -4,7 +4,6 @@ import { bottomRank, moveIdea, rankBelow, rankNumbers, rankOrder, seriesNamesOf,
 import { PRIORITIES, blankIdea, duplicateOf, newId, now } from '../planner/bits.jsx'
 import { IdeaBank } from '../planner/IdeaBank.jsx'
 import { CalendarView } from '../planner/CalendarView.jsx'
-import { BoardView } from '../planner/BoardView.jsx'
 import { IdeaPage } from '../planner/IdeaPage.jsx'
 import { MoreMenu } from '../planner/controls.jsx'
 import { usePlanner } from '../planner/usePlanner.js'
@@ -12,7 +11,6 @@ import { usePlanner } from '../planner/usePlanner.js'
 const VIEWS = [
   { id: 'table', label: 'Idea bank' },
   { id: 'calendar', label: 'Calendar' },
-  { id: 'board', label: 'Board' },
 ]
 const VIEW_KEY = 'studio-planner-view'
 const savedView = () => { try { const v = localStorage.getItem(VIEW_KEY); return VIEWS.some((x) => x.id === v) ? v : 'table' } catch { return 'table' } }
@@ -151,7 +149,6 @@ export function PlannerPage({ route = '' }) {
         <div className="planner-view">
           {shownView === 'table' && <IdeaBank key={route} initialFilters={routeFilters} cards={cards} ideas={allContent} priority={priorityFilter} setPriority={setPriorityFilter} onOpen={(card) => openIdea(card.id)} onDuplicate={duplicate} onMove={moveTo} onMoveEdge={moveEdge} />}
           {shownView === 'calendar' && <CalendarView ideas={content} onChange={upsert} onOpen={(card) => openIdea(card.id)} />}
-          {shownView === 'board' && <BoardView ideas={content} onChange={upsert} onRefuse={setStatus} onOpen={(card) => openIdea(card.id)} />}
         </div>
       )}
 
