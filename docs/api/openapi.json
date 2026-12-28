@@ -3523,7 +3523,7 @@
                               "object",
                               "null"
                             ],
-                            "description": "Optional histogram: for each day, 8 bars (12a, 3a, 6a, 9a, 12p, 3p, 6p, 9p), each as % of the tallest bar (0-100) or null.",
+                            "description": "Optional histogram: for each day, 8 bars (12a, 3a, 6a, 9a, 12p, 3p, 6p, 9p), each the number the app shows (a whole number, 0 or more) or null.",
                             "additionalProperties": false,
                             "properties": {
                               "mon": {
@@ -3535,11 +3535,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "tue": {
@@ -3551,11 +3550,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "wed": {
@@ -3567,11 +3565,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "thu": {
@@ -3583,11 +3580,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "fri": {
@@ -3599,11 +3595,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "sat": {
@@ -3615,11 +3610,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "sun": {
@@ -3631,11 +3625,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               }
                             }
@@ -4499,7 +4492,7 @@
                           "null"
                         ],
                         "additionalProperties": false,
-                        "description": "When viewers are most active (last 7 days): TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "description": "When viewers are most active (last 7 days): TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (the numbers the app shows). Platforms: tiktok.",
                         "properties": {
                           "utc_offset": {
                             "type": [
@@ -4578,11 +4571,10 @@
                             "maxItems": 24,
                             "items": {
                               "type": [
-                                "number",
+                                "integer",
                                 "null"
                               ],
-                              "minimum": 0,
-                              "maximum": 100
+                              "minimum": 0
                             }
                           }
                         }
@@ -4707,7 +4699,7 @@
                           "null"
                         ],
                         "additionalProperties": false,
-                        "description": "When followers are most active: TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "description": "When followers are most active: TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (the numbers the app shows). Platforms: tiktok.",
                         "properties": {
                           "utc_offset": {
                             "type": [
@@ -4786,11 +4778,10 @@
                             "maxItems": 24,
                             "items": {
                               "type": [
-                                "number",
+                                "integer",
                                 "null"
                               ],
-                              "minimum": 0,
-                              "maximum": 100
+                              "minimum": 0
                             }
                           }
                         }
@@ -5219,7 +5210,7 @@
                               "object",
                               "null"
                             ],
-                            "description": "Optional histogram: for each day, 8 bars (12a, 3a, 6a, 9a, 12p, 3p, 6p, 9p), each as % of the tallest bar (0-100) or null.",
+                            "description": "Optional histogram: for each day, 8 bars (12a, 3a, 6a, 9a, 12p, 3p, 6p, 9p), each the number the app shows (a whole number, 0 or more) or null.",
                             "additionalProperties": false,
                             "properties": {
                               "mon": {
@@ -5231,11 +5222,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "tue": {
@@ -5247,11 +5237,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "wed": {
@@ -5263,11 +5252,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "thu": {
@@ -5279,11 +5267,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "fri": {
@@ -5295,11 +5282,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "sat": {
@@ -5311,11 +5297,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               },
                               "sun": {
@@ -5327,11 +5312,10 @@
                                 "maxItems": 8,
                                 "items": {
                                   "type": [
-                                    "number",
+                                    "integer",
                                     "null"
                                   ],
-                                  "minimum": 0,
-                                  "maximum": 100
+                                  "minimum": 0
                                 }
                               }
                             }
@@ -6195,7 +6179,7 @@
                           "null"
                         ],
                         "additionalProperties": false,
-                        "description": "When viewers are most active (last 7 days): TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "description": "When viewers are most active (last 7 days): TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (the numbers the app shows). Platforms: tiktok.",
                         "properties": {
                           "utc_offset": {
                             "type": [
@@ -6274,11 +6258,10 @@
                             "maxItems": 24,
                             "items": {
                               "type": [
-                                "number",
+                                "integer",
                                 "null"
                               ],
-                              "minimum": 0,
-                              "maximum": 100
+                              "minimum": 0
                             }
                           }
                         }
@@ -6403,7 +6386,7 @@
                           "null"
                         ],
                         "additionalProperties": false,
-                        "description": "When followers are most active: TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (% of the tallest). Platforms: tiktok.",
+                        "description": "When followers are most active: TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to \"24:00\" = midnight), and optionally 24 hourly bars (the numbers the app shows). Platforms: tiktok.",
                         "properties": {
                           "utc_offset": {
                             "type": [
@@ -6482,11 +6465,10 @@
                             "maxItems": 24,
                             "items": {
                               "type": [
-                                "number",
+                                "integer",
                                 "null"
                               ],
-                              "minimum": 0,
-                              "maximum": 100
+                              "minimum": 0
                             }
                           }
                         }

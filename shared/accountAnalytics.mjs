@@ -10,7 +10,7 @@
 //   ranked:  [{ name: 'Singapore', percent: 22.4 }, ...]     (the app's top list, most first)
 //   times:   { utcOffset: '+08:00', peaks: [{ days: ['tue', 'wed'], from: 3, to: 6 }], levels: { sun: [80, 81, ...8] } }
 //            (as Instagram shows it: the time zone it lists, the "most active" day and time ranges, and optionally
-//            each day's histogram: 8 three-hour bars from 12a to 9p, as % of the tallest bar)
+//            each day's histogram: 8 three-hour bars from 12a to 9p, as the raw numbers the app shows)
 //
 // Rules (the same on the website, in the save check and in the API):
 // - A capture time can't be in the future. The period can't end after the capture date or start after it ends.
@@ -136,7 +136,7 @@ const GENDERS = [{ id: 'women', label: 'Women' }, { id: 'men', label: 'Men' }, {
 const YOUTUBE_AGES = [{ id: '18-24', label: '18–24' }, { id: '25-34', label: '25–34' }, { id: '35-44', label: '35–44' }]
 const TIKTOK_AGES = [{ id: '18-24', label: '18–24' }, { id: '25-34', label: '25–34' }, { id: '35-44', label: '35–44' }, { id: '45-54', label: '45–54' }, { id: '55+', label: '55+' }]
 // "clock" cards (TikTok's most active times): peak ranges at 15-minute steps over the whole week, and optionally 24
-// hourly bars (% of the tallest): { utcOffset: '+08:00', peaks: [{ from: '15:15', to: '16:00' }], levels: [24 numbers] }.
+// hourly bars (the raw numbers the app shows): { utcOffset: '+08:00', peaks: [{ from: '15:15', to: '16:00' }], levels: [24 numbers] }.
 export const QUARTER_HOURS = Array.from({ length: 97 }, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`) // 00:00 … 24:00
 /** "15:15" → "3:15 PM"; "24:00" → "12:00 AM". */
 export function quarterLabel(time) {
@@ -184,6 +184,8 @@ export const inputBreakdownsFor = (platform, existing = {}) => breakdownsFor(pla
 export const breakdownsFor = (platform) => BREAKDOWNS.filter((item) => item.platforms[platform])
   .map((item) => ({ ...item, ...item.byPlatform?.[platform], label: item.labels?.[platform] || item.label, options: item.optionsByPlatform?.[platform] || item.options, availability: item.platforms[platform] }))
 
+// A histogram bar: the raw number the app shows (a whole number, 0 or more).
+const isBar = (bar) => Number.isInteger(bar) && bar >= 0 && bar <= 1_000_000_000_000
 const percentOf = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? Math.round(value * 100) / 100 : null)
 
 /**
@@ -257,7 +259,7 @@ export function checkBreakdown(card, raw, { strict = true } = {}) {
     let levels = null
     if (raw.levels !== undefined && raw.levels !== null) {
       if (!Array.isArray(raw.levels) || raw.levels.length !== 24) return { error: `${card.label}: the histogram has 24 hourly bars.` }
-      if (raw.levels.some((bar) => bar !== null && (typeof bar !== 'number' || !Number.isFinite(bar) || bar < 0 || bar > 100))) return { error: `${card.label}: each bar is a % of the tallest bar, from 0 to 100.` }
+      if (raw.levels.some((bar) => bar !== null && !isBar(bar))) return { error: `${card.label}: each bar is a whole number of 0 or more, as the app shows it.` }
       if (raw.levels.some((bar) => bar !== null)) levels = raw.levels.map((bar) => (bar === null ? null : Math.round(bar)))
     }
     return { value: peaks.length || levels ? { ...(utcOffset && { utcOffset }), peaks, ...(levels && { levels }) } : null }
@@ -322,7 +324,7 @@ export function checkBreakdown(card, raw, { strict = true } = {}) {
       if (!WEEKDAYS.some((w) => w.id === day)) return { error: `${card.label}: days are ${WEEKDAYS.map((w) => w.id).join(', ')}.` }
       if (bars === null) continue
       if (!Array.isArray(bars) || bars.length !== ACTIVITY_BUCKETS.length) return { error: `${card.label}: each day has ${ACTIVITY_BUCKETS.length} bars (12a to 9p).` }
-      if (bars.some((bar) => bar !== null && (typeof bar !== 'number' || !Number.isFinite(bar) || bar < 0 || bar > 100))) return { error: `${card.label}: each bar is a % of the tallest bar, from 0 to 100.` }
+      if (bars.some((bar) => bar !== null && !isBar(bar))) return { error: `${card.label}: each bar is a whole number of 0 or more, as the app shows it.` }
       if (bars.some((bar) => bar !== null)) levels[day] = bars.map((bar) => (bar === null ? null : Math.round(bar)))
     }
   }

@@ -201,11 +201,11 @@ function breakdownSchema(card) {
   if (card.kind === 'clock') {
     const quarter = { type: 'string', pattern: '^([01]\\d|2[0-3]):(00|15|30|45)$|^24:00$' }
     return {
-      type: ['object', 'null'], additionalProperties: false, description: `${card.label}: TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to "24:00" = midnight), and optionally 24 hourly bars (% of the tallest). ${where}`,
+      type: ['object', 'null'], additionalProperties: false, description: `${card.label}: TikTok's chart for the whole last 7 days. The time zone the app lists, the peak times to the quarter hour (to "24:00" = midnight), and optionally 24 hourly bars (the numbers the app shows). ${where}`,
       properties: {
         utc_offset: { type: ['string', 'null'], enum: [...UTC_OFFSETS, null] },
         peaks: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['from', 'to'], properties: { from: quarter, to: quarter } } },
-        levels: { type: ['array', 'null'], minItems: 24, maxItems: 24, items: { type: ['number', 'null'], minimum: 0, maximum: 100 } },
+        levels: { type: ['array', 'null'], minItems: 24, maxItems: 24, items: { type: ['integer', 'null'], minimum: 0 } },
       },
     }
   }
@@ -218,7 +218,7 @@ function breakdownSchema(card) {
     properties: {
       utc_offset: { type: ['string', 'null'], enum: [...UTC_OFFSETS, null], description: 'The time zone the app says the times are in: "+08:00" for GMT+8.' },
       peaks: { type: 'array', description: 'Most active times: days with a range, from (0-23) up to to (1-24; 24 = midnight). Ranges can’t overlap on the same day.', items: { type: 'object', additionalProperties: false, required: ['days', 'from', 'to'], properties: { days: { type: 'array', minItems: 1, items: day }, from: { type: 'integer', minimum: 0, maximum: 23 }, to: { type: 'integer', minimum: 1, maximum: 24 } } } },
-      levels: { type: ['object', 'null'], description: `Optional histogram: for each day, ${ACTIVITY_BUCKETS.length} bars (12a, 3a, 6a, 9a, 12p, 3p, 6p, 9p), each as % of the tallest bar (0-100) or null.`, additionalProperties: false, properties: Object.fromEntries(WEEKDAYS.map((item) => [item.id, { type: ['array', 'null'], minItems: ACTIVITY_BUCKETS.length, maxItems: ACTIVITY_BUCKETS.length, items: { type: ['number', 'null'], minimum: 0, maximum: 100 } }])) },
+      levels: { type: ['object', 'null'], description: `Optional histogram: for each day, ${ACTIVITY_BUCKETS.length} bars (12a, 3a, 6a, 9a, 12p, 3p, 6p, 9p), each the number the app shows (a whole number, 0 or more) or null.`, additionalProperties: false, properties: Object.fromEntries(WEEKDAYS.map((item) => [item.id, { type: ['array', 'null'], minItems: ACTIVITY_BUCKETS.length, maxItems: ACTIVITY_BUCKETS.length, items: { type: ['integer', 'null'], minimum: 0 } }])) },
     },
   }
 }

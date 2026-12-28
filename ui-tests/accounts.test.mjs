@@ -270,7 +270,7 @@ test('audience cards are the platform’s own; deleting an account asks first, r
   await set(page, '.tz-field select', '+08:00')
   await set(page, 'select[aria-label="Row 1: from"]', '3')
   await set(page, 'select[aria-label="Row 1: to"]', '6')
-  const bars = ['80', '81', '82', '77', '50', '22', '23', '64']
+  const bars = ['1,240', '1.2K', '980', '770', '500', '220', '230', '640'] // the numbers the app shows
   for (const [i, hour] of ['12a', '3a', '6a', '9a', '12p', '3p', '6p', '9p'].entries()) await set(page, `input[aria-label="Sun ${hour} bar"]`, bars[i])
   // A country that isn't real is refused; the box suggests real ones.
   assert.equal(await page.$eval('input[aria-label="Top countries 1: name"]', (node) => node.getAttribute('list')), 'places-countries')
@@ -282,10 +282,10 @@ test('audience cards are the platform’s own; deleting an account asks first, r
   await click(page, 'Add snapshot', '.snapshot-dialog')
   const igSnapshot = async () => (await card(ig.id)).snapshots?.find((item) => item.capturedAt === '2026-12-26T20:00')
   await until(async () => Boolean(await igSnapshot()))
-  assert.deepEqual((await igSnapshot()).breakdowns, { activeTimes: { utcOffset: '+08:00', peaks: [{ days: ['tue', 'wed', 'thu'], from: 3, to: 6 }], levels: { sun: [80, 81, 82, 77, 50, 22, 23, 64] } }, topCountries: [{ name: 'Singapore', percent: 24 }], gender: { women: 70, men: 30 } })
+  assert.deepEqual((await igSnapshot()).breakdowns, { activeTimes: { utcOffset: '+08:00', peaks: [{ days: ['tue', 'wed', 'thu'], from: 3, to: 6 }], levels: { sun: [1240, 1200, 980, 770, 500, 220, 230, 640] } }, topCountries: [{ name: 'Singapore', percent: 24 }], gender: { women: 70, men: 30 } })
   await page.waitForSelector('.breakdown-card')
   assert.match(await text(page, '.account-snapshot-list'), /When followers are most active · GMT\+8\s*Tue, Wed, Thu 3 AM – 6 AM/)
-  assert.match(await text(page, '.heatmap'), /Sun\s*80\s*81\s*82\s*77\s*50\s*22\s*23\s*64/)
+  assert.match(await text(page, '.heatmap'), /Sun\s*1,240\s*1,200\s*980\s*770\s*500\s*220\s*230\s*640/)
   assert.match(await text(page, '.account-snapshot-list'), /Women\s*70%/)
 
   // TikTok's snapshot view: Overview, Viewers and Followers, like its analytics.
